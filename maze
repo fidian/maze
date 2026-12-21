@@ -20,9 +20,9 @@
 #     source: https://github.com/bpm-rocks/assign/archive/refs/tags/2.0.0.tar.gz
 #     sha256: db5b0a09f4450b266c2bd348e6e051c63c5d763e8510d3295edea938bf90fdcd
 #
-#   arg 2.0.0
-#     source: https://github.com/bpm-rocks/arg/archive/refs/tags/2.0.0.tar.gz
-#     sha256: 07cbf47991e97acb9ded892f89a8120eabc2e736075699e25887a82d39ef99b3
+#   arg 2.1.0
+#     source: https://github.com/bpm-rocks/arg/archive/refs/tags/2.1.0.tar.gz
+#     sha256: 4b0d5fc206dc86d7d936e36757d45732c6b6658d4d621b82f340d140a4b40086
 #
 #   time 2.0.0
 #     source: https://github.com/bpm-rocks/time/archive/refs/tags/2.0.0.tar.gz
@@ -1783,7 +1783,7 @@ assign::value() {
     printf -v "$1" '%s' "${2-}"
 }
 
-# --- bpm bundle: arg 2.0.0, libarg ---
+# --- bpm bundle: arg 2.1.0, libarg ---
 #!/usr/bin/env bash
 #
 # Parse arguments and options. Needs assign and is; bpm loads them first
@@ -1850,6 +1850,9 @@ arg::getArgument() {
 # $1    - Name of variable that should receive the result.
 # $2-$@ - Command line arguments to parse.  Typically this is `"$@"`.
 #
+# A lone `-` and negative numbers such as `-5` or `-1.5` are arguments, not
+# options. Everything after the first `--` is an argument.
+#
 # Examples
 #
 #   # Any non-option arguments are placed into $arguments.
@@ -1858,11 +1861,11 @@ arg::getArgument() {
 #
 # Returns 1 if the variable name is invalid.
 arg::getArguments() {
-    local args prefix target
+    local args ended target
 
     args=()
     target=${1-}
-    prefix="-"
+    ended=false
     shift
 
     # The name is passed to "local" and assigned by reference, where an
@@ -1872,11 +1875,15 @@ arg::getArguments() {
     fi
 
     while [[ $# -gt 0 ]]; do
-        if [[ "${1:0:1}" != "$prefix" ]]; then
+        if $ended; then
             args[${#args[@]}]=$1
         elif [[ "$1" == "--" ]]; then
-            #: Longer than 1 char, so can't ever match.
-            prefix="XX"
+            ended=true
+        # Not an option: anything without a leading hyphen, a lone "-" and
+        # a negative number such as "-5" or "-1.5". Keep in sync with
+        # arg::getOptions.
+        elif [[ "$1" != -?* || ( "$1" != -*[!0-9.]* && "$1" != *.*.* && "$1" == *[0-9]* ) ]]; then
+            args[${#args[@]}]=$1
         fi
 
         shift
@@ -1895,7 +1902,10 @@ arg::getArguments() {
 # $3-$@ - Arguments to parse.  Typically this is `"$@"`.
 #
 # This splits up single-hyphen options. Thus, if `-abc` goes in, it is treated
-# as `-a` and `-b` and `-c` individually.
+# as `-a` and `-b` and `-c` individually. A short option followed by `=`
+# takes the rest as its value: `-x=ab` sets `-x` to `ab`, and `-ab=c` sets
+# `-a` to `true` and `-b` to `c`. A lone `-` and negative numbers such as
+# `-5` are arguments, so they never match an option.
 #
 # Examples
 #
@@ -1912,9 +1922,14 @@ arg::getArguments() {
 #   echo "$letterC" # Echos "true"
 #   echo "$letterD" # Echos nothing
 #
+#   # Short option with a value:
+#   # Assuming that -n=5 is passed in ...
+#   arg::getOption count n "$@"
+#   echo "$count" # Echos "5"
+#
 # Returns 1 if the variable name is invalid.
 arg::getOption() {
-    local arg name target returnValue value
+    local arg name options target returnValue value
 
     target=${1-}
     name=${2-}
@@ -1933,17 +1948,15 @@ arg::getOption() {
     returnValue=""
     arg::safeName name "$name" || return $?
 
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --)
-                # End of processing options.
-                break
-                ;;
+    # Only options before "--", without "-" and negative numbers.
+    arg::getOptions options "$@" || return $?
 
+    for arg in ${options[@]+"${options[@]}"}; do
+        case "$arg" in
             --*)
                 #: Long option
                 value=true
-                arg=${1:2}
+                arg=${arg:2}
 
                 if [[ "$arg" == *=* ]]; then
                     value=${arg#*=}
@@ -1957,21 +1970,30 @@ arg::getOption() {
                 fi
                 ;;
 
-            -*)
-                #: Short option
-                arg="${1:1}"
+            *)
+                #: Short options, possibly grouped. A letter followed by
+                #: "=" takes the rest as its value and ends the group.
+                arg="${arg:1}"
 
-                while [[ -n "$arg" ]]; do
+                while [[ -n "$arg" && "${arg:0:1}" != "=" ]]; do
+                    value=true
+
+                    if [[ "${arg:1:1}" == "=" ]]; then
+                        value=${arg:2}
+                    fi
+
                     if [[ "${arg:0:1}" == "$name" ]]; then
-                        returnValue=true
+                        returnValue=$value
+                    fi
+
+                    if [[ "${arg:1:1}" == "=" ]]; then
+                        break
                     fi
 
                     arg="${arg:1}"
                 done
                 ;;
         esac
-
-        shift
     done
 
     local "$target" && assign::value "$target" "$returnValue"
@@ -1986,7 +2008,8 @@ arg::getOption() {
 #
 # This does not split up single-hyphen options. That's because the purpose
 # of this function is to simply extract all options from a list of
-# arguments that were passed to a function.
+# arguments that were passed to a function. A lone `-`, negative numbers such
+# as `-5` and everything after `--` are arguments, so they are not included.
 #
 # Examples:
 #
@@ -1997,11 +2020,10 @@ arg::getOption() {
 #
 # Returns 1 if the variable name is invalid.
 arg::getOptions() {
-    local options prefix target
+    local options target
 
     options=()
     target=${1-}
-    prefix="-"
     shift
 
     # The name is passed to "local" and assigned by reference, where an
@@ -2011,13 +2033,14 @@ arg::getOptions() {
     fi
 
     while [[ $# -gt 0 ]]; do
-        if [[ "${1:0:1}" == "$prefix" ]]; then
-            if [[ "$1" == "--" ]]; then
-                #: Longer than 1 char, so can't ever match.
-                prefix="XX"
-            else
-                options[${#options[@]}]=$1
-            fi
+        if [[ "$1" == "--" ]]; then
+            #: End of processing options.
+            break
+        # An option starts with a hyphen and is not a lone "-" or a
+        # negative number such as "-5" or "-1.5". Keep in sync with
+        # arg::getArguments.
+        elif [[ "$1" == -?* && ( "$1" == -*[!0-9.]* || "$1" == *.*.* || "$1" != *[0-9]* ) ]]; then
+            options[${#options[@]}]=$1
         fi
 
         shift
@@ -2029,7 +2052,8 @@ arg::getOptions() {
 
 
 # Confirm that there's a specific number of arguments and that those
-# arguments are not empty. Options are not counted.
+# arguments are not empty. Options are not counted; a lone `-` and negative
+# numbers are arguments, so they are.
 #
 # $1    - Number of elements that are required.
 # $2-$@ - Command line arguments to parse.  Typically this is `"$@"`.
@@ -2189,14 +2213,17 @@ arg::requireOptionsFailure() {
 # all invalid characters to an underscore and there's no way to determine
 # what the original character was.
 #
-# Some extensive testing was done for `tomdoc.sh` and Bash variable names
-# can have a leading character of `[A-Za-z_]`, while subsequent characters can
-# be `[A-Za-z0-9=_]`.
+# Bash variable names can have a leading character of `[A-Za-z_]`, while
+# subsequent characters can be `[A-Za-z0-9_]`. An invalid leading character,
+# such as a digit, is replaced with an underscore.
 #
 # Examples
 #
 #   arg::safeName fixed "ABC-DEF"
 #   # $fixed is "ABC_DEF"
+#
+#   arg::safeName fixed "--name=x"
+#   # $fixed is "__name_x"
 #
 # Returns 1 if the variable name is invalid.
 arg::safeName() {
@@ -2216,7 +2243,7 @@ arg::safeName() {
 
     # Quote the match so characters such as "*", "?" and a backslash are
     # replaced literally instead of being used as a pattern.
-    while [[ "$safe" =~ [^A-Za-z0-9=_] ]]; do
+    while [[ "$safe" =~ [^A-Za-z0-9_] ]]; do
         safe=${safe//"${BASH_REMATCH[0]}"/_}
     done
 
