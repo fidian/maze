@@ -25,6 +25,8 @@ Press `?` at any time for help. Navigate the maze using arrow keys, `WASD`, `HJK
 
 Your goal is to find the ladder and escape this labyrinth.
 
+When the output is a terminal, the game is drawn on the terminal's alternate screen, like other full-screen programs, so your scrollback is left alone. When the game ends, the normal screen comes back with the last view and the result on it. Ctrl-C also puts the screen back. `NO_COLOR` turns the colors off.
+
 
 Command-Line Usage
 ------------------
@@ -67,7 +69,7 @@ The source is in `src/`: `src/libmaze` has the game's functions, and `src/maze` 
     bpm run build
     ./maze
 
-`speed-test` benchmarks the maze functions. CI checks that the built files are up to date (`bpm run check`), runs ShellCheck and starts the built files without bpm (`test/smoke-test`).
+`speed-test` benchmarks the maze functions and the drawing of the 3D view. CI checks that the built files are up to date (`bpm run check`), runs ShellCheck and starts the built files without bpm (`test/smoke-test`).
 
 
 License

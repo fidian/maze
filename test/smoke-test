@@ -35,11 +35,36 @@ out=$(
 [[ "$out" == *"Thanks for playing!"* ]] || fail "maze: no goodbye message: $out"
 [[ "$out" == *"Up, W, K, 8 = Move forward."* ]] || fail "maze: no in-game help: $out"
 
+# The game is drawn on the alternate screen. The last view and the goodbye
+# are written after leaving it, so they stay on the normal screen.
+esc=$'\033'
+[[ "$out" == *"${esc}[?1049h"* ]] || fail "maze: did not switch to the alternate screen: $out"
+[[ "${out##*"${esc}[?1049l"}" == *"Thanks for playing!"* ]] || fail "maze: goodbye not on the normal screen: $out"
+
+# Ctrl-C leaves the alternate screen too.
+echo "maze (Ctrl-C)"
+status=0
+out=$(
+    {
+        sleep 2
+        printf '\003'
+        sleep 2
+    } | TERM=xterm timeout 60 script -qefc './maze --seed=1 --width=8 --height=5' /dev/null 2>&1
+) || status=$?
+[[ "$status" == 130 ]] || fail "maze: Ctrl-C exited with $status: $out"
+[[ "${out##*"${esc}[?1049h"}" == *"${esc}[?1049l"* ]] || fail "maze: Ctrl-C did not leave the alternate screen: $out"
+
+# Without a terminal for output, the screen is not switched.
+echo "maze (output not a terminal)"
+out=$(printf 'wq' | ./maze --seed=1 --width=8 --height=5 2> /dev/null) || fail "maze exited with $?: $out"
+[[ "$out" != *"${esc}[?1049"* ]] || fail "maze: switched screens without a terminal: $out"
+[[ "$out" == *"Thanks for playing!" ]] || fail "maze: no goodbye message: $out"
+
 if [[ "${1-}" != "--quick" ]]; then
     echo "speed-test"
     out=$(timeout 600 ./speed-test < /dev/null) || fail "speed-test exited with $?: $out"
     lines=$(grep -c '^bench::test::.* op/sec$' <<< "$out") || true
-    [[ "$lines" == 5 ]] || fail "speed-test: expected 5 results: $out"
+    [[ "$lines" == 6 ]] || fail "speed-test: expected 6 results: $out"
 fi
 
 echo "OK"

@@ -505,7 +505,7 @@ maze::setInitialPosition() {
 # $4 - Board width
 # $5 - Board data
 maze::showBoardData() {
-    local board line lines marker rowSize x y
+    local bg board bold fg line lines marker reset rowSize x y
 
     x=$4
     board=$5
@@ -521,7 +521,11 @@ maze::showBoardData() {
     marker="^>v<"
     marker=${marker:$3:1}
     y=$((1 + $2 * 2))
-    lines[y]="${lines[y]:0:1 + $1 * 2}$(ansi::bgBlue)$(ansi::yellow)$(ansi::bold)$marker$(ansi::resetColor)${lines[y]:2 + $1 * 2}"
+    ansi::get bg ansi::bgBlue
+    ansi::get fg ansi::yellow
+    ansi::get bold ansi::bold
+    ansi::get reset ansi::resetColor
+    lines[y]="${lines[y]:0:1 + $1 * 2}$bg$fg$bold$marker$reset${lines[y]:2 + $1 * 2}"
 
     for line in "${lines[@]}"; do
         echo "$line"
@@ -583,12 +587,18 @@ maze::turn() {
 maze::viewCorridor() {
     local a b c d e f g h i j l1 l2 l3 l4 l5 reset
 
-    l1="$(ansi::bold)$(ansi::color 255)$(ansi::bgColor 232)"
-    l2="$(ansi::bold)$(ansi::color 250)"
-    l3="$(ansi::color 245)"
-    l4="$(ansi::color 240)"
-    l5="$(ansi::color 235)"
-    reset="$(ansi::resetColor)"
+    # ansi::get instead of $( ): no subshell for each code.
+    ansi::get l1 ansi::bold
+    ansi::get a ansi::color 255
+    ansi::get b ansi::bgColor 232
+    l1+=$a$b
+    ansi::get l2 ansi::bold
+    ansi::get a ansi::color 250
+    l2+=$a
+    ansi::get l3 ansi::color 245
+    ansi::get l4 ansi::color 240
+    ansi::get l5 ansi::color 235
+    ansi::get reset ansi::resetColor
 
     a=$l1
     b=$l1
@@ -1390,13 +1400,55 @@ maze::viewCorridor() {
 }
 
 
+# Leaves the alternate screen, if the game switched to it, and shows the
+# last view again on the normal screen, so it stays visible after the game
+# as it did before the alternate screen was used.
+#
+# $1 - Map data.
+# $2-$4 - The position shown last.
+# $5-$@ - The board data.
+maze::leaveAlternateScreen() {
+    # Receives the updated map, which is not needed any more.
+    # shellcheck disable=SC2034
+    local ignored
+
+    [[ "$MAZE_ALTERNATE_SCREEN" == true ]] || return 0
+    MAZE_ALTERNATE_SCREEN=false
+    ansi::normalScreen
+    maze::showCorridor ignored "$@"
+}
+
+
+# Puts the terminal back: the normal screen and the saved stty settings.
+# Runs on every exit (the EXIT trap), including errors and Ctrl-C.
+maze::restoreTerminal() {
+    if [[ "$MAZE_ALTERNATE_SCREEN" == true ]]; then
+        MAZE_ALTERNATE_SCREEN=false
+        ansi::normalScreen
+    fi
+
+    if [[ -n "$MAZE_STTY" ]]; then
+        stty "$MAZE_STTY"
+    fi
+}
+
+
+MAZE_ALTERNATE_SCREEN=false
+MAZE_STTY=
+
+
 maze() {
-    local board exitCoords help map moves position seed
+    local board exitCoords help map moves position seed shown
 
     # In case the user is very fast or the shell is slow,
     # disable echoing input to the terminal.
-    # shellcheck disable=SC2064
-    trap "stty '$(stty -g)'" EXIT
+    MAZE_STTY=$(stty -g)
+    trap maze::restoreTerminal EXIT
+
+    # Ctrl-C and other signals exit, so the EXIT trap restores the terminal.
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
     stty -echo
     arg::getOption width --width "$@"
     arg::getOption height --height "$@"
@@ -1421,7 +1473,14 @@ maze() {
     map=${map//?/ }
     maze::setInitialPosition position "${board[@]}"
 
+    # Draw the game on the alternate screen, only when writing to a terminal.
+    if [[ -t 1 ]]; then
+        ansi::alternateScreen
+        MAZE_ALTERNATE_SCREEN=true
+    fi
+
     maze::showCorridor map "$map" "${position[@]}" "${board[@]}"
+    shown=("${position[@]}")
     exitCoords="${board[5]},${board[6]}"
     moves=0
 
@@ -1429,7 +1488,14 @@ maze() {
         case "$key" in
             FORWARD)
                 maze::move position 1 "${position[@]}" "${board[@]}" && moves=$((moves + 1))
-                maze::checkForExit "$exitCoords" "$moves" "${position[@]}" && return
+
+                if [[ "${position[0]},${position[1]}" == "$exitCoords" ]]; then
+                    maze::leaveAlternateScreen "$map" "${shown[@]}" "${board[@]}"
+                    maze::checkForExit "$exitCoords" "$moves" "${position[@]}"
+
+                    return
+                fi
+
                 ansi::up 10
                 ;;
 
@@ -1445,7 +1511,14 @@ maze() {
 
             BACK)
                 maze::move position -1 "${position[@]}" "${board[@]}" && moves=$((moves + 1))
-                maze::checkForExit "$exitCoords" "$moves" "${position[@]}" && return
+
+                if [[ "${position[0]},${position[1]}" == "$exitCoords" ]]; then
+                    maze::leaveAlternateScreen "$map" "${shown[@]}" "${board[@]}"
+                    maze::checkForExit "$exitCoords" "$moves" "${position[@]}"
+
+                    return
+                fi
+
                 ansi::up 10
                 ;;
 
@@ -1471,6 +1544,7 @@ maze() {
                 ;;
 
             EXIT)
+                maze::leaveAlternateScreen "$map" "${shown[@]}" "${board[@]}"
                 echo ""
                 echo "Thanks for playing!"
 
@@ -1487,5 +1561,9 @@ maze() {
         esac
 
         maze::showCorridor map "$map" "${position[@]}" "${board[@]}"
+        shown=("${position[@]}")
     done
+
+    # No more keys (end of input).
+    maze::leaveAlternateScreen "$map" "${shown[@]}" "${board[@]}"
 }

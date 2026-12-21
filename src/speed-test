@@ -43,4 +43,9 @@ bench::test::makeMaze-3x3() {
     maze::makeMaze x 3 3
 }
 
+# Draws the 3D view, which uses ansi codes.
+bench::test::viewCorridor() {
+    maze::viewCorridor x "  X" "X X" false
+}
+
 bench::auto
