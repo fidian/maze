@@ -1,9 +1,4793 @@
 #!/usr/bin/env bash
+# Bundled with "bpm bundle". Change the original script and bundle it
+# again instead of editing this file.
+#
+# Bundled packages, in load order:
+#
+#   is 2.0.0
+#     source: https://github.com/bpm-rocks/is/archive/refs/tags/2.0.0.tar.gz
+#     sha256: f4928e0694ca5f8943cbcb8068943d778d61e6673e561a136f34b01c6f43dd6e
+#
+#   assign 2.0.0
+#     source: https://github.com/bpm-rocks/assign/archive/refs/tags/2.0.0.tar.gz
+#     sha256: db5b0a09f4450b266c2bd348e6e051c63c5d763e8510d3295edea938bf90fdcd
+#
+#   time 2.0.0
+#     source: https://github.com/bpm-rocks/time/archive/refs/tags/2.0.0.tar.gz
+#     sha256: fb2151abe84d6c28c4a4f714ad182529e6007c79435a37c08d0966547e50ac9e
+#
+#   bench 2.0.0
+#     source: https://github.com/bpm-rocks/bench/archive/refs/tags/2.0.0.tar.gz
+#     sha256: d4d6b81e087d7596681c54524bdc5d0902f20c76b68ae3dd198727ba6fce9917
+#
+#   sourced 1.0.0
+#     source: https://github.com/bpm-rocks/sourced/archive/refs/tags/1.0.0.tar.gz
+#     sha256: 54b932247db8f27204c4c7ebe2e15cdd8da0c7565576d73a27b39eb2c33b684d
+#
+#   ansi 4.0.0
+#     source: https://github.com/fidian/ansi/archive/refs/tags/4.0.0.tar.gz
+#     sha256: 60b0373457a008c6372c6ec3c1859daace99f47c0cd0e629d6d078cb951cc8a2
+#
+#   arg 2.0.0
+#     source: https://github.com/bpm-rocks/arg/archive/refs/tags/2.0.0.tar.gz
+#     sha256: 07cbf47991e97acb9ded892f89a8120eabc2e736075699e25887a82d39ef99b3
+#
+#   readkey 2.0.0
+#     source: https://github.com/bpm-rocks/readkey/archive/refs/tags/2.0.0.tar.gz
+#     sha256: 94aad12cdb875de29278e0567dfde806a510ecd92bdb6f3d4b9abace4c382530
+#
+#   maze (no version)
+#     source: this project
+
+
+# Benchmarks for the maze functions. "bpm run build" builds this with the
+# libraries into the speed-test file in the project's root folder.
 
 # shellcheck disable=SC1091
-. bpm
-bpm::include bench
-. ./maze
+
+# --- bpm bundle: is 2.0.0, libis ---
+#!/usr/bin/env bash
+
+# Internal. Determine if the argument is a plain variable name: a letter or
+# underscore followed by letters, digits and underscores. Array elements such
+# as "arr[1]" are not plain names. Only pattern matching is used, so the name
+# is never evaluated. The characters are listed instead of using ranges like
+# [a-z], whose meaning depends on the locale. No local variables are used, so
+# they can not hide the caller's variables.
+#
+# $1 - The name to check.
+#
+# Returns true (0) for a plain variable name, false (1) otherwise.
+is::_isName() {
+    [[ -n "${1-}" && "$1" != [0123456789]* && "$1" != *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]* ]]
+}
+
+
+# Determine if a given environment variable exists and if it is an array.
+# This is true for normal arrays and for associative arrays.
+#
+# $1 - Name of environment variable. Only plain variable names are accepted;
+#      anything else, such as "arr[1]", returns false.
+#
+# Examples
+#
+#   var=(abc)
+#
+#   if is::array var; then
+#       echo "This is an array"
+#       echo "Be careful to use the variable's name in the function call."
+#   fi
+#
+#   declare -A associativeArray
+#   associativeArray[test]=value
+#
+#   if is::array associativeArray; then
+#       echo "This is also an array"
+#   fi
+#
+#   right=wrong
+#   wrong=()
+#
+#   if is::array $right; then
+#       echo "This also says it is an array, which is incorrect."
+#       echo 'The correct call is `is::array right` without the $.'
+#   fi
+#
+# Returns true (0) if the named variable exists and if it is an array.
+# Returns false (1) otherwise.
+is::array() {
+    is::_isName "${1-}" || return 1
+    [[ "$(declare -p -- "${1-}" 2> /dev/null)" == "declare -"[aA]* ]]
+}
+
+
+# Determine if a given environment variable exists and if it is an associative
+# array.
+#
+# $1 - Name of environment variable. Only plain variable names are accepted;
+#      anything else, such as "arr[1]", returns false.
+#
+# Examples
+#
+#   declare -A associativeArray
+#   associativeArray[test]=value
+#
+#   if is::associativeArray associativeArray; then
+#       echo "This is also an array"
+#   fi
+#
+#   var=(abc)
+#
+#   if is::associativeArray var; then
+#       echo "This is false - $var is not an associative array"
+#   fi
+#
+# Returns true (0) if the named variable exists and if it is an associative
+# array. Returns false (1) otherwise.
+is::associativeArray() {
+    is::_isName "${1-}" || return 1
+    [[ "$(declare -p -- "${1-}" 2> /dev/null)" == "declare -A"* ]]
+}
+
+
+# Determine if the given name is a defined function.
+#
+# $1 - Function name to check.
+#
+# Examples
+#
+#   moo () {
+#       echo "This is a function"
+#   }
+#
+#   if is::function moo; then
+#       echo "moo is a defined function"
+#   fi
+#
+# Returns true (0) if the name is a function, false (1) otherwise.
+is::function() {
+    if declare -Ff -- "${1-}" > /dev/null; then
+        return 0
+    fi
+
+    return 1
+}
+
+
+# Determine if a variable is assigned, even if it is assigned an empty value.
+#
+# $1 - Variable name to check. Only plain variable names are accepted
+#      (a letter or underscore followed by letters, digits and
+#      underscores). Anything else returns false without being evaluated,
+#      including array elements such as "arr[1]". To check an array element,
+#      test it directly, as shown in the examples.
+#
+# Examples
+#
+#   unset abc
+#
+#   if ! is::set abc; then
+#       echo "The variable is not set"
+#   fi
+#
+#   abc=""
+#
+#   if is::set abc; then
+#       echo "This is true, the variable is set"
+#   fi
+#
+#   # Array elements are not accepted. Check them without is::set.
+#   arr=(zero one)
+#
+#   if [[ -n "${arr[1]+set}" ]]; then
+#       echo "arr[1] is set"
+#   fi
+#
+# Returns true (0) if the variable is set, false (1) if the variable is unset
+# or the name is not a plain variable name.
+is::set() {
+    # Indirect expansion evaluates array subscripts, which can run commands,
+    # and an invalid name is a fatal error in a script. Only expand plain
+    # names.
+    is::_isName "${1-}" || return 1
+    [[ "${!1-a}" == "${!1-b}" ]]
+}
+
+# --- bpm bundle: assign 2.0.0, libassign ---
+#!/usr/bin/env bash
+
+# Variable Names
+# --------------
+#
+# Every function that writes to (or reads from) a variable named by the
+# caller only accepts plain variable names, as checked by assign::isName.
+# Anything else, including array elements such as "arr[1]", makes the
+# function return false (1) without running or assigning anything. Bash
+# evaluates array subscripts, so a name like 'z[$(cmd)]' would otherwise run
+# cmd. To put a value into an array element, use two steps:
+#
+#   assign::value tmp "hello"
+#   arr[1]=$tmp
+
+# This library needs "is" (is::array), listed in bpm.ini. bpm::include and
+# bpm bundle load it first.
+
+# Send an array as a variable up to caller of a function. It is best used
+# with some odd syntax as shown in the example, which preserves empty arrays.
+#
+# $1   - Variable name. Must be a plain variable name (see assign::isName).
+# $2-@ - Array elements
+#
+# Examples
+#
+#   callFunc () {
+#       local myArray=(one two three)
+#       local "${1-}" && assign::array "$1" ${myArray[@]+"${myArray[@]}"}
+#   }
+#   callFunc dest
+#   echo "${dest[@]}" # writes "one two three"
+#
+# Returns nothing. Returns false (1) without assigning anything when the
+# variable name is not a plain variable name.
+assign::array() {
+    # The name is used in eval, so only allow plain variable names. No
+    # local variables are used because they would hide the caller's
+    # variables.
+    assign::isName "${1-}" || return 1
+    unset -v "$1"
+
+    # The name is expanded now; "shift" and "$@" run inside eval, so this
+    # becomes: shift; NAME=("$@")
+    eval "shift; $1=(\"\$@\")"
+}
+
+
+# Assigns a value by reference.
+#
+# $1 - Destination variable name.
+# $2 - Source variable name.
+#
+# Copies an array or scalar to the destination. This can be much simpler than
+# assigning arrays. See the example for further information.
+#
+# Examples
+#
+#   # Copy a value
+#   a="a string"
+#   assign::byRef b a
+#   echo "$b"  # "a string"
+#
+#   # Copy an array with an unknown number of elements (even zero)
+#   # Replace "..." with zero or more elements.
+#   theArray=( ... )
+#   assign::byRef theArrayCopy theArray
+#   set | grep ^theArray
+#   # This shows the array was copied
+#
+#   # Copies an unset value as well.
+#   unset unsetValue
+#   unsetValueCopy=something
+#   assign::byRef unsetValueCopy unsetValue
+#   set | grep ^unsetValue
+#   # Neither shows up.
+#
+# Both names must be plain variable names (see assign::isName). To copy an
+# array element, copy its value instead, such as
+# `assign::value dest "${theArray[1]}"`. Arrays are copied as a list of
+# values, so indexes of sparse arrays and keys of associative arrays are not
+# kept.
+#
+# Returns nothing. Returns false (1) without changing the destination when
+# either name is not a plain variable name.
+assign::byRef() {
+    # Both names are expanded indirectly or used in eval, so only allow
+    # plain variable names. No local variables are used because they would
+    # hide the caller's variables.
+    assign::isName "${1-}" || return 1
+    assign::isName "${2-}" || return 1
+    unset -v "$1"
+
+    if is::array "$2"; then
+        # This looks awful. It generates a string like this
+        # [[ ${#SRC[@]} -gt 0 ]] && DST=("${SRC[@]}") || DST=()
+        eval "$(printf "[[ \${#%s[@]} -gt 0 ]] && %s=(\"\${%s[@]}\") || %s=()" "$2" "$1" "$2" "$1")"
+    elif [[ -n "${!2+_}" ]]; then
+        # If there is a value, copy it.
+        printf -v "$1" '%s' "${!2}"
+    fi
+}
+
+
+# Assign stdin to a value, preserving all newlines and everything that is
+# piped in.
+#
+# $1 - Variable name. Must be a plain variable name (see assign::isName).
+#
+# Examples:
+#
+#   # This assigns *all* output to the variable
+#   assign::pipe output < <(ls)
+#
+#   # This does not; it trims the trailing newline.
+#   output=$(ls)
+#
+#   # Do not use it this way because the later functions are spawned in
+#   # subshells, thus can not really change the value how you want.
+#   echo "DOES NOT WORK THIS WAY" | assign::pipe badExample
+#
+#   # Works with heredocs!
+#   assign::pipe helpMessage <<'EOF'
+#   This is my help message.
+#   It can have "quotes", 'apostrophes' and `backticks`.
+#   EOF
+#
+# Returns nothing. Returns false (1) without reading stdin or assigning
+# anything when the variable name is not a plain variable name.
+assign::pipe() {
+    assign::isName "${1-}" || return 1
+    assign::value "$1" "$(
+        cat
+
+        # Tricky thing part 1: append a period to the end so the subshell
+        # preserves any newlines at the end that cat found.
+        echo -n "."
+    )" || return 1
+
+    # Tricky thing part 2: remove that newline. This is all done without
+    # using a temporary variable so we don't need to worry about conflicting
+    # with parent scope variables.
+    assign::value "$1" "${!1%.}"
+}
+
+
+# Determine if a name is a plain variable name: a letter or underscore
+# followed by letters, digits and underscores, such as `[a-zA-Z_][a-zA-Z0-9_]*`.
+# Array elements such as "arr[1]" are not plain names. The name is only
+# matched against a pattern and is never evaluated, so it is safe to call
+# with untrusted input. It uses no local variables.
+#
+# $1 - The name to check.
+#
+# Examples
+#
+#   assign::isName result      # true
+#   assign::isName _tmp2       # true
+#   assign::isName "arr[1]"    # false
+#   assign::isName 1abc        # false
+#   assign::isName ""          # false
+#
+#   # Validate a name before using it yourself.
+#   if ! assign::isName "$1"; then
+#       echo "Invalid variable name" >&2
+#       return 1
+#   fi
+#
+# Returns true (0) for a plain variable name, false (1) otherwise.
+assign::isName() {
+    # The characters are listed instead of using ranges like [a-z], whose
+    # meaning depends on the locale.
+    [[ -n "${1-}" && "$1" != [0123456789]* && "$1" != *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]* ]]
+}
+
+
+# Send a variable up to the parent of the caller of this function.
+#
+# $1 - Variable name. Must be a plain variable name (see assign::isName).
+# $2 - Value to assign.
+#
+# Examples
+#
+#   callFunc() {
+#       local dest
+#       dest="Just an example to prove the local variable is overwritten"
+#       local "${1-}" && assign::value "$1" "the value"
+#   }
+#
+#   dest="value from target scope, ignored"
+#   callFunc dest
+#   echo "$dest"  # writes "the value"
+#
+#   # Array elements are not accepted. Assign a plain variable, then copy.
+#   assign::value tmp "hello"
+#   arr[1]=$tmp
+#
+# Returns nothing. Returns false (1) without assigning anything when the
+# variable name is not a plain variable name.
+assign::value() {
+    assign::isName "${1-}" || return 1
+    unset -v "$1"
+    printf -v "$1" '%s' "${2-}"
+}
+
+# --- bpm bundle: time 2.0.0, libtime ---
+#!/usr/bin/env bash
+
+# This library needs "assign" (assign::value), listed in bpm.ini.
+# bpm::include and bpm bundle load it first.
+
+
+# Get a timestamp (seconds only).
+#
+# $1 - Destination variable name.
+#
+# Examples
+#
+#   time::stamp seconds
+#   echo "$seconds"   # 1499716539
+#
+# Returns nothing.
+time::stamp() {
+    local "${1-}" && assign::value "$1" "$(date +%s)"
+}
+
+
+# Determine the difference between two timestamps. Works with low resolution
+# and high resolution time stamps.
+#
+# $1 - Destination variable name.
+# $2 - Starting time (the smaller number).
+# $3 - Ending time.
+#
+# The time is limited to an accuracy of 9 digits beyond the decimal point
+# because Bash can be compiled to use 32-bit math, whose limit is a signed
+# 2147483648, easily holding 9 digits. It also works when we have to hold
+# the extra digit from carrying a 1 from the whole numbers.
+#
+# Examples
+#
+#    time::stampDiff result 1499716539 1499716649.266348007
+#    echo "$result"   # 110.266348007
+#
+# Returns nothing. Returns 1 without setting the destination when a time
+# contains anything other than digits and one decimal point.
+time::stampDiff() {
+    local end len start result
+
+    # The values are used in arithmetic, which would run commands found in
+    # array subscripts, so only allow numbers.
+    for start in "${2-}" "${3-}"; do
+        if [[ "$start" == *[!0-9.]* || "$start" == *.*.* ]]; then
+            return 1
+        fi
+    done
+
+    # Adding a dot at the end to ensure we have at least 2 entries in
+    # the resulting arrays.
+    start="$2."
+    start=( "${start%%.*}" "${start#*.}" )
+    start[1]="${start[1]%.}"
+    end="$3."
+    end=( "${end%%.*}" "${end#*.}" )
+    end[1]="${end[1]%.}"
+    len="${#start[1]}"
+
+    if [[ "${#end[1]}" -gt "$len" ]]; then
+        len="${#end[1]}"
+    fi
+
+    # Only 9 digits after the decimal are kept, so never pad the result
+    # beyond that.
+    if [[ "$len" -gt 9 ]]; then
+        len=9
+    fi
+
+    # Calculate the seconds of difference.
+    result="$((end[0] - start[0]))"
+
+    # Only calculate this if there are decimals.
+    if [[ "$len" -gt 0 ]]; then
+        # Pad the right side of the strings to make them even.
+        # This simplifies subtraction. printf is not used here because
+        # we could get unreasonably large numbers and we don't want to error.
+        while [[ "${#start[1]}" -lt "$len" ]]; do
+            start[1]+="0"
+        done
+
+        while [[ "${#end[1]}" -lt "$len" ]]; do
+            end[1]+="0"
+        done
+
+        # Only care about 9 digits after the decimal.
+        # Lead with a "1" to avoid treating numbers like 059141135 as octal.
+        start[1]="1${start[1]:0:9}"
+        end[1]="1${end[1]:0:9}"
+
+        if [[ "${end[1]}" -lt "${start[1]}" ]]; then
+            # Need to borrow from the whole seconds
+            end[1]="2${end[1]:1:9}"
+            result=$((result - 1))
+        fi
+
+        printf -v result "%s.%0${len}d" "$result" "$((end[1] - start[1]))"
+    fi
+
+    local "${1-}" && assign::value "$1" "$result"
+}
+
+
+# Get a high-resolution timestamp, at least at millisecond resolution when
+# the system allows it.
+#
+# $1 - Destination variable name.
+#
+# The method is picked on the first call, not when the library is loaded, so
+# loading the library runs no commands. Bash 5 provides EPOCHREALTIME, which
+# is by far the fastest. Otherwise GNU `date` is used when it supports `%N`.
+# BSD and BusyBox `date` do not, so `perl` is tried next, then `python3` and
+# `python`. When none of these work, this falls back to a timestamp in whole
+# seconds. The first call replaces this function with the picked method.
+#
+# Examples
+#
+#   # Bash 3.x and 4.x
+#   time::stampHr timestamp
+#   echo "$timestamp"    # 1499716649.266348007
+#
+#   # Bash 5.x (much, much faster)
+#   time::stampHr timestamp
+#   echo "$timestamp"    # 1551362098.463254
+#
+# Returns nothing.
+time::stampHr() {
+    # No local variables: the picked function sets the caller's variable
+    # through this function's scope.
+    time::_stampHrPick
+    time::stampHr "$@"
+}
+
+
+# Internal. Picks the method for time::stampHr and redefines time::stampHr
+# to use it. See time::stampHr. Uses no local variables.
+#
+# Returns nothing.
+time::_stampHrPick() {
+    if [[ -n "${EPOCHREALTIME-}" ]]; then
+        # Slightly less precision, significant speed increase
+        # EPOCHREALTIME=1551362098.463254
+        # Bash uses the locale's decimal separator, so it could be a comma.
+        time::stampHr() {
+            local "${1-}" && assign::value "$1" "${EPOCHREALTIME/[!0-9]/.}"
+        }
+    elif [[ "$(date +%N 2> /dev/null)" =~ ^[0-9]+$ ]]; then
+        # GNU version of date. Faster.
+        time::stampHr() {
+            local "${1-}" && assign::value "$1" "$(date +%s.%N)"
+        }
+    elif type -P perl > /dev/null; then
+        # BSD or BusyBox version of date. Perl is installed on macOS.
+        time::stampHr() {
+            local "${1-}" && assign::value "$1" "$(perl -MTime::HiRes=time -e 'printf "%.9f\n", time')"
+        }
+    elif type -P python3 > /dev/null; then
+        time::stampHr() {
+            local "${1-}" && assign::value "$1" "$(python3 -c 'from time import time; print("%.9f" % time())')"
+        }
+    elif type -P python > /dev/null; then
+        # This works with both Python 2 and Python 3.
+        time::stampHr() {
+            local "${1-}" && assign::value "$1" "$(python -c 'from time import time; print("%.9f" % time())')"
+        }
+    else
+        # Nothing provides fractions of a second.
+        time::stampHr() {
+            local "${1-}" && assign::value "$1" "$(date +%s)"
+        }
+    fi
+}
+
+# --- bpm bundle: bench 2.0.0, libbench ---
+#!/usr/bin/env bash
+#
+# Benchmark commands and functions. Needs assign and time; bpm loads them
+# first (see bpm.ini).
+
+# Automatically benchmark functions that start with `bench::test::*` and
+# writes the results to stdout.
+#
+# Examples
+#
+#    bench::test::echo-nothing() {
+#        echo -n ""
+#    }
+#    bench::auto
+#
+# Returns nothing, even if there are no functions to test.
+bench::auto() {
+    local names result testName
+
+    # Lines look like "declare -f name" or "declare -fx name" when the
+    # function is exported. Each name is read as a whole line so the
+    # caller's IFS and globbing can't split or expand it.
+    names=$(declare -F | sed -n "s/^declare -f[a-z]* \(bench::test::.*\)$/\1/p")
+
+    while IFS= read -r testName; do
+        if [[ -n "$testName" ]]; then
+            bench::test result "$testName"
+            echo "$testName: ${result[0]} sec, ${result[1]} op/sec"
+        fi
+    done <<< "$names"
+}
+
+
+# Benchmark shell functions or commands, running them repeatedly until an
+# accurate measurement of their execution time is available.
+#
+# $1   - Name of variable to get the results. This is an array with the
+#        amount of seconds (floating point) as the first value and the
+#        operations per second (another floating point number) as the
+#        second element in the array. Must be a plain variable name
+#        (letters, numbers and underscores, not starting with a number).
+# $2-@ - The command to run. This can be a function or another shell
+#        command, followed by its arguments. The arguments are run exactly
+#        as given, like `"$@"`; they are not passed through `eval`, so
+#        aliases, pipes, redirections and other shell syntax are not
+#        interpreted. Wrap those in a function and benchmark the function.
+#
+# The command runs in a subshell, so variables it changes are not kept
+# between calls. The variables `bench_iteration_number` and
+# `bench_iterations` are used by the loop, so the command must not change
+# them. Times are measured with `time::stampHr` and calculated with `bc`,
+# which must be installed.
+#
+# Examples
+#
+#   # Determining which one is faster.
+#   method1() {
+#       if [[ -f some-file ]]; then
+#           return 1
+#       fi
+#       return 0
+#   }
+#   method2() {
+#       [[ ! -f some-file ]]
+#   }
+#   bench::test result method1
+#   echo "Method 1: ${result[0]} seconds, ${result[1]} op/sec"
+#   bench::test result method2
+#   echo "Method 2: ${result[0]} seconds, ${result[1]} op/sec"
+#
+# Returns nothing. Even if the function returns errors, this continues to
+# trudge on and will ignore the return code of the function being called.
+# Returns 1 without running the command when the variable name is invalid.
+bench::test() {
+    local averageTime bench_iterations elapsedTime endTime newIterations opsPerSec target startTime
+
+    target=${1-}
+
+    # The name is passed to `local` and `assign::array`. Reject anything
+    # other than a plain variable name, such as an array subscript that
+    # could run commands.
+    if [[ "$target" != [a-zA-Z_]* || "$target" == *[!a-zA-Z0-9_]* ]]; then
+        return 1
+    fi
+
+    shift
+
+    #: Start by faking the numbers of 1 iteration in 1 second. This will kick
+    #: off the process by running the loop 5 times initially.
+    bench_iterations=1
+    elapsedTime=1
+
+    while [[ "${elapsedTime%.*}" -lt 5 ]]; do
+        #: Try to adjust the iterations to take about 10% longer than
+        #: our target time. Multiply before dividing so the fraction is not
+        #: lost. When no time was measured (a low resolution clock), the
+        #: division can't be done.
+        newIterations=0
+
+        if [[ "$elapsedTime" == *[1-9]* ]]; then
+            newIterations="$(echo "scale=9; $bench_iterations * (1.1 * 5) / $elapsedTime" | bc)"
+            newIterations="${newIterations%%.*}"
+        fi
+
+        #: Always run more iterations than last time, otherwise the loop
+        #: could repeat the same too-short measurement forever.
+        if [[ -z "$newIterations" ]] || [[ "$newIterations" -le "$bench_iterations" ]]; then
+            newIterations=$((bench_iterations * 2))
+        fi
+
+        bench_iterations=$newIterations
+        time::stampHr startTime
+
+        # Execute in a subshell to avoid clashes in variable names. The only
+        # variables the test must avoid using are bench_iteration_number and
+        # bench_iterations.
+        (
+            local bench_iteration_number
+
+            for ((bench_iteration_number=0; bench_iteration_number<bench_iterations; bench_iteration_number++)); do
+                "$@" || :
+            done
+        )
+
+        time::stampHr endTime
+        time::stampDiff elapsedTime "$startTime" "$endTime"
+    done
+
+    #: Calculate average time per call and number of operations per second.
+    averageTime="$(echo "scale=9; $elapsedTime / $bench_iterations" | bc)"
+    opsPerSec="$(echo "scale=9; $bench_iterations / $elapsedTime" | bc)"
+
+    local "$target" && assign::array "$target" "$averageTime" "$opsPerSec"
+}
+
+# --- bpm bundle: end of bundled libraries ---
+
+# --- bpm bundle: sourced 1.0.0, libsourced ---
+#!/usr/bin/env bash
+# Tells whether a Bash file was sourced or run as a program. This file only
+# defines a function, so it can be sourced directly, included with bpm, or
+# copied into a script made with "bpm bundle".
+
+
+# Succeeds (returns 0) when the code calling it belongs to a file that was
+# sourced, and fails (returns 1) when that file is the program being run.
+#
+# It walks the FUNCNAME stack. Sourcing a file adds a "source" frame; the
+# program that Bash runs sits on Bash's own bottom "main" frame. The nearest
+# of the two wins, so the answer is about the file that holds the calling
+# code, even from inside functions.
+#
+# Examples
+#
+#   main() {
+#       echo "Hello"
+#   }
+#
+#   sourced::isSourced || main "$@"
+#
+# Returns 0 when sourced, 1 when run.
+sourced::isSourced() {
+    local i=1 last=$((${#FUNCNAME[@]} - 1))
+
+    while [[ "$i" -le "$last" ]]; do
+        case "${FUNCNAME[$i]}" in
+            source)
+                return 0
+                ;;
+
+            main)
+                # Only Bash's own bottom frame counts, not a user function
+                # named "main".
+                [[ "$i" -eq "$last" ]] && return 1
+                ;;
+        esac
+
+        i=$((i + 1))
+    done
+
+    # No file frame, such as "bash < script": being run.
+    return 1
+}
+
+# --- bpm bundle: ansi 4.0.0, libansi ---
+#!/usr/bin/env bash
+#
+# ANSI code generator: the library
+#
+# © Copyright 2015 Tyler Akins
+# Licensed under the MIT license with additional non-advertising and
+# acknowledgment clauses. See LICENSE.md.
+# See https://github.com/fidian/ansi
+#
+# This file only defines functions and ANSI_* variables; loading it runs
+# nothing. The `ansi` command is built from src/ansi with `bpm run build`.
+
+ANSI_ESC=$'\033'
+ANSI_CSI="${ANSI_ESC}["
+ANSI_OSC="${ANSI_ESC}]"
+ANSI_ST="${ANSI_ESC}\\"
+ANSI_REPORT="" # The return value from ansi::report
+
+ansi::backward() {
+    printf '%s%sD' "$ANSI_CSI" "${1-}"
+}
+
+ansi::bell() {
+    printf "%s" $'\007'
+}
+
+ansi::black() {
+    printf '%s30m' "$ANSI_CSI"
+}
+
+ansi::blackIntense() {
+    printf '%s90m' "$ANSI_CSI"
+}
+
+ansi::blink() {
+    printf '%s5m' "$ANSI_CSI"
+}
+
+ansi::blue() {
+    printf '%s34m' "$ANSI_CSI"
+}
+
+ansi::blueIntense() {
+    printf '%s94m' "$ANSI_CSI"
+}
+
+ansi::bgBlack() {
+    printf '%s40m' "$ANSI_CSI"
+}
+
+ansi::bgBlackIntense() {
+    printf '%s100m' "$ANSI_CSI"
+}
+
+ansi::bgBlue() {
+    printf '%s44m' "$ANSI_CSI"
+}
+
+ansi::bgBlueIntense() {
+    printf '%s104m' "$ANSI_CSI"
+}
+
+ansi::bgColor() {
+    printf '%s48;5;%sm' "$ANSI_CSI" "$1"
+}
+
+ansi::bgCyan() {
+    printf '%s46m' "$ANSI_CSI"
+}
+
+ansi::bgCyanIntense() {
+    printf '%s106m' "$ANSI_CSI"
+}
+
+ansi::bgGreen() {
+    printf '%s42m' "$ANSI_CSI"
+}
+
+ansi::bgGreenIntense() {
+    printf '%s102m' "$ANSI_CSI"
+}
+
+ansi::bgMagenta() {
+    printf '%s45m' "$ANSI_CSI"
+}
+
+ansi::bgMagentaIntense() {
+    printf '%s105m' "$ANSI_CSI"
+}
+
+ansi::bgRed() {
+    printf '%s41m' "$ANSI_CSI"
+}
+
+ansi::bgRgb() {
+    printf '%s48;2;%s;%s;%sm' "$ANSI_CSI" "$1" "$2" "$3"
+}
+
+ansi::bgRedIntense() {
+    printf '%s101m' "$ANSI_CSI"
+}
+
+ansi::bgWhite() {
+    printf '%s47m' "$ANSI_CSI"
+}
+
+ansi::bgWhiteIntense() {
+    printf '%s107m' "$ANSI_CSI"
+}
+
+ansi::bgYellow() {
+    printf '%s43m' "$ANSI_CSI"
+}
+
+ansi::bgYellowIntense() {
+    printf '%s103m' "$ANSI_CSI"
+}
+
+ansi::bold() {
+    printf '%s1m' "$ANSI_CSI"
+}
+
+ansi::color() {
+    printf '%s38;5;%sm' "$ANSI_CSI" "$1"
+}
+
+ansi::colorCodes() {
+    local code i j
+
+    printf 'Standard: '
+    ansi::bold
+    ansi::white
+
+    for code in 0 1 2 3 4 5 6 7; do
+        if [[ "$code" == 7 ]]; then
+            ansi::black
+        fi
+        ansi::colorCodePatch "$code"
+    done
+
+    ansi::resetForeground
+    ansi::normal
+    printf '\nIntense:  '
+    ansi::white
+
+    for code in 8 9 10 11 12 13 14 15; do
+        if [[ "$code" == 9 ]]; then
+            ansi::black
+        fi
+        ansi::colorCodePatch "$code"
+    done
+
+    ansi::resetForeground
+    printf '\n\n'
+
+    # for i in 16 22 28 34 40 46; do
+    for i in 16 22 28; do
+        for j in $i $((i+36)) $((i+72)) $((i+108)) $((i+144)) $((i+180)); do
+            ansi::white
+            ansi::bold
+
+            for code in $j $((j+1)) $((j+2)) $((j+3)) $((j+4)) $((j+5)); do
+                ansi::colorCodePatch "$code"
+            done
+
+            ansi::normal
+            ansi::resetForeground
+            printf '    '
+            ansi::black
+
+            for code in $((j+18)) $((j+19)) $((j+20)) $((j+21)) $((j+22)) $((j+23)); do
+                ansi::colorCodePatch "$code"
+            done
+
+            ansi::resetForeground
+            printf '\n'
+        done
+
+        printf '\n'
+    done
+
+    printf 'Grays:    '
+    ansi::bold
+    ansi::white
+
+    for code in 232 233 234 235 236 237 238 239 240 241 242 243; do
+        ansi::colorCodePatch "$code"
+    done
+
+    ansi::resetForeground
+    ansi::normal
+    printf '\n          '
+    ansi::black
+
+    for code in 244 245 246 247 248 249 250 251 252 253 254 255; do
+        ansi::colorCodePatch "$code"
+    done
+
+    ansi::resetForeground
+    printf '\n'
+}
+
+ansi::colorCodePatch() {
+    ansi::bgColor "$1"
+    printf ' %3s ' "$1"
+    ansi::resetBackground
+}
+
+ansi::colorTable() {
+    local colorLabel counter fnbLower fnbUpper functionName IFS resetFunction
+
+    fnbLower="$(
+        ansi::faint
+        printf f
+        ansi::normal
+        printf n
+        ansi::bold
+        printf b
+        ansi::normal
+        )"
+    fnbUpper="$(
+        ansi::faint
+        printf F
+        ansi::normal
+        printf N
+        ansi::bold
+        printf B
+        ansi::normal
+    )"
+    IFS=$' \n'
+    counter=
+
+    while read -r colorLabel functionName resetFunction; do
+        printf -- '--%s ' "$colorLabel"
+        $functionName
+        printf 'Sample'
+        $resetFunction
+
+        if [[ "$counter" == "x" ]]; then
+            counter=
+            printf '\n'
+        else
+            counter=x
+            ansi::column 40
+        fi
+    done <<END
+bold ansi::bold ansi::normal
+faint ansi::faint ansi::normal
+italic ansi::italic ansi::plain
+fraktur ansi::fraktur ansi::plain
+underline ansi::underline ansi::noUnderline
+double-underline ansi::doubleUnderline ansi::noUnderline
+blink ansi::blink ansi::noBlink
+rapid-blink ansi::rapidBlink ansi::noBlink
+inverse ansi::inverse ansi::noInverse
+invisible ansi::invisible ansi::visible
+strike ansi::strike ansi::noStrike
+frame ansi::frame ansi::noBorder
+encircle ansi::encircle ansi::noBorder
+overline ansi::overline ansi::noOverline
+ideogram-right ansi::ideogramRight ansi::resetIdeogram
+ideogram-right-double ansi::ideogramRightDouble ansi::resetIdeogram
+ideogram-left ansi::ideogramLeft ansi::resetIdeogram
+ideogram-left-double ansi::ideogramLeftDouble ansi::resetIdeogram
+ideogram-stress ansi::ideogramStress ansi::resetIdeogram
+END
+
+    if [[ -n "$counter" ]]; then
+        printf '\n'
+    fi
+    printf '\n'
+    printf '            black   red   green  yellow  blue  magenta cyan  white\n'
+    ansi::colorTableLine "(none)" "ansi::resetBackground" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "bg-black" "ansi::bgBlack" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "+ intense" "ansi::bgBlackIntense" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "bg-red" "ansi::bgRed" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "+ intense" "ansi::bgRedIntense" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "bg-green" "ansi::bgGreen" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "+ intense" "ansi::bgGreenIntense" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "bg-yellow" "ansi::bgYellow" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "+ intense" "ansi::bgYellowIntense" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "bg-blue" "ansi::bgBlue" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "+ intense" "ansi::bgBlueIntense" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "bg-magenta" "ansi::bgMagenta" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "+ intense" "ansi::bgMagentaIntense" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "bg-cyan" "ansi::bgCyan" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "+ intense" "ansi::bgCyanIntense" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "bg-white" "ansi::bgWhite" "$fnbLower" "$fnbUpper"
+    ansi::colorTableLine "+ intense" "ansi::bgWhiteIntense" "$fnbLower" "$fnbUpper"
+
+    printf '\n'
+    printf 'Legend:\n'
+    printf '    Normal color:  f = faint, n = normal, b = bold.\n'
+    printf '    Intense color:  F = faint, N = normal, B = bold.\n'
+}
+
+ansi::colorTableLine() {
+    local fn
+
+    printf '%-12s' "$1"
+    for fn in ansi::black ansi::red ansi::green ansi::yellow ansi::blue ansi::magenta ansi::cyan ansi::white; do
+        $2
+        ${fn}
+        printf '%s' "$3"
+        ${fn}Intense
+        printf '%s' "$4"
+        ansi::resetForeground
+        ansi::resetBackground
+
+        if [[ "$fn" != "ansi::white" ]]; then
+            printf ' '
+        fi
+    done
+    printf '\n'
+}
+
+ansi::column() {
+    printf '%s%sG' "$ANSI_CSI" "${1-}"
+}
+
+ansi::columnRelative() {
+    printf '%s%sa' "$ANSI_CSI" "${1-}"
+}
+
+ansi::cyan() {
+    printf '%s36m' "$ANSI_CSI"
+}
+
+ansi::cyanIntense() {
+    printf '%s96m' "$ANSI_CSI"
+}
+
+ansi::deleteChars() {
+    printf '%s%sP' "$ANSI_CSI" "${1-}"
+}
+
+ansi::deleteLines() {
+    printf '%s%sM' "$ANSI_CSI" "${1-}"
+}
+
+ansi::doubleUnderline() {
+    printf '%s21m' "$ANSI_CSI"
+}
+
+ansi::down() {
+    printf '%s%sB' "$ANSI_CSI" "${1-}"
+}
+
+ansi::encircle() {
+    printf '%s52m' "$ANSI_CSI"
+}
+
+ansi::eraseDisplay() {
+    printf '%s%sJ' "$ANSI_CSI" "${1-}"
+}
+
+ansi::eraseChars() {
+    printf '%s%sX' "$ANSI_CSI" "${1-}"
+}
+
+ansi::eraseLine() {
+    printf '%s%sK' "$ANSI_CSI" "${1-}"
+}
+
+ansi::faint() {
+    printf '%s2m' "$ANSI_CSI"
+}
+
+ansi::font() {
+    printf '%s1%sm' "$ANSI_CSI" "${1-0}"
+}
+
+ansi::forward() {
+    printf '%s%sC' "$ANSI_CSI" "${1-}"
+}
+
+ansi::fraktur() {
+    printf '%s20m' "$ANSI_CSI"
+}
+
+ansi::frame() {
+    printf '%s51m' "$ANSI_CSI"
+}
+
+ansi::green() {
+    printf '%s32m' "$ANSI_CSI"
+}
+
+ansi::greenIntense() {
+    printf '%s92m' "$ANSI_CSI"
+}
+
+ansi::hideCursor() {
+    printf '%s?25l' "$ANSI_CSI"
+}
+
+ansi::ideogramLeft() {
+    printf '%s62m' "$ANSI_CSI"
+}
+
+ansi::ideogramLeftDouble() {
+    printf '%s63m' "$ANSI_CSI"
+}
+
+ansi::ideogramRight() {
+    printf '%s60m' "$ANSI_CSI"
+}
+
+ansi::ideogramRightDouble() {
+    printf '%s61m' "$ANSI_CSI"
+}
+
+ansi::ideogramStress() {
+    printf '%s64m' "$ANSI_CSI"
+}
+
+ansi::insertChars() {
+    printf '%s%s@' "$ANSI_CSI" "${1-}"
+}
+
+ansi::insertLines() {
+    printf '%s%sL' "$ANSI_CSI" "${1-}"
+}
+
+ansi::inverse() {
+    printf '%s7m' "$ANSI_CSI"
+}
+
+ansi::invisible() {
+    printf '%s8m' "$ANSI_CSI"
+}
+
+ansi::isAnsiSupported() {
+    # Optionally override detection logic
+    # to support post processors that interpret color codes _after_ output is generated.
+    # Use environment variable "ANSI_FORCE_SUPPORT=<anything>" to enable the override.
+    if [[ -n "${ANSI_FORCE_SUPPORT-}" ]]; then
+        return 0
+    fi
+
+    if hash tput &> /dev/null; then
+        if [[ "$(tput colors)" -lt 8 ]]; then
+            return 1
+        fi
+
+        return 0
+    fi
+
+    # Query the console and see if we get ANSI codes back.
+    # CSI 0 c == CSI c == Primary Device Attributes.
+    # Idea:  CSI c
+    # Response = CSI ? 6 [234] ; 2 2 c
+    # The "22" means ANSI color, but terminals don't need to send that back.
+    # If we get anything back, let's assume it works.
+    ansi::report c "$ANSI_CSI?" c || return 1
+    [[ -n "$ANSI_REPORT" ]]
+}
+
+ansi::italic() {
+    printf '%s3m' "$ANSI_CSI"
+}
+
+ansi::line() {
+    printf '%s%sd' "$ANSI_CSI" "${1-}"
+}
+
+ansi::lineRelative() {
+    printf '%s%se' "$ANSI_CSI" "${1-}"
+}
+
+ansi::magenta() {
+    printf '%s35m' "$ANSI_CSI"
+}
+
+ansi::magentaIntense() {
+    printf '%s95m' "$ANSI_CSI"
+}
+
+ansi::nextLine() {
+    printf '%s%sE' "$ANSI_CSI" "${1-}"
+}
+
+ansi::noBlink() {
+    printf '%s25m' "$ANSI_CSI"
+}
+
+ansi::noBorder() {
+    printf '%s54m' "$ANSI_CSI"
+}
+
+ansi::noInverse() {
+    printf '%s27m' "$ANSI_CSI"
+}
+
+ansi::normal() {
+    printf '%s22m' "$ANSI_CSI"
+}
+
+ansi::noOverline() {
+    printf '%s55m' "$ANSI_CSI"
+}
+
+ansi::noStrike() {
+    printf '%s29m' "$ANSI_CSI"
+}
+
+ansi::noUnderline() {
+    printf '%s24m' "$ANSI_CSI"
+}
+
+ansi::overline() {
+    printf '%s53m' "$ANSI_CSI"
+}
+
+ansi::plain() {
+    printf '%s23m' "$ANSI_CSI"
+}
+
+ansi::position() {
+    local position="${1-}"
+    printf '%s%sH' "$ANSI_CSI" "${position/,/;}"
+}
+
+ansi::previousLine() {
+    printf '%s%sF' "$ANSI_CSI" "${1-}"
+}
+
+ansi::rapidBlink() {
+    printf '%s6m' "$ANSI_CSI"
+}
+
+ansi::red() {
+    printf '%s31m' "$ANSI_CSI"
+}
+
+ansi::redIntense() {
+    printf '%s91m' "$ANSI_CSI"
+}
+
+ansi::repeat() {
+    printf '%s%sb' "$ANSI_CSI" "${1-}"
+}
+
+# Queries the terminal and reads its answer from stdin.
+#
+# $1 - The query, sent after CSI (for example "6n").
+# $2 - The prefix the answer must start with.
+# $3 - The suffix that ends the answer.
+# $4 - Variable that receives the answer, without the prefix and suffix.
+#      Optional; defaults to ANSI_REPORT. Must match [a-zA-Z_][a-zA-Z0-9_]*.
+#
+# The query is the prompt of `read`, so Bash only writes it (to stderr) when
+# stdin is a terminal.
+#
+# Returns 0 on success. Returns 1 when the variable name is invalid, when the
+# answer does not start with the prefix, or when the terminal does not answer
+# within 1 second.
+ansi::report() {
+    local ansiBuff ansiChar ansiReport ansiTarget
+
+    ansiTarget=${4-ANSI_REPORT}
+
+    if [[ ! "$ansiTarget" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
+        return 1
+    fi
+
+    ansiBuff=""
+    ansiChar=""
+    ansiReport=""
+
+    # Note: read bypass piping, which lets this work:
+    # ansi --report-window-chars | cut -d , -f 1
+    # "-d '' -n" instead of "-N" works on Bash 3.2 too.
+    IFS= read -p "$ANSI_CSI$1" -r -d '' -n "${#2}" -s -t 1 ansiBuff || :
+
+    if [[ "$ansiBuff" != "$2" ]]; then
+        return 1
+    fi
+
+    IFS= read -r -d '' -n "${#3}" -s -t 1 ansiBuff || :
+
+    while [[ "$ansiBuff" != "$3" ]]; do
+        ansiReport="$ansiReport${ansiBuff:0:1}"
+        IFS= read -r -d '' -n 1 -s -t 1 ansiChar || return 1
+        ansiBuff="${ansiBuff:1}$ansiChar"
+    done
+
+    printf -v "$ansiTarget" '%s' "$ansiReport"
+}
+
+ansi::reportPosition() {
+    ansi::report 6n "$ANSI_CSI" R || return 1
+    printf '%s\n' "${ANSI_REPORT//;/,}"
+}
+
+ansi::reportIcon() {
+    ansi::report 20t "${ANSI_OSC}L" "$ANSI_ST" || return 1
+    printf '%s\n' "${ANSI_REPORT//;/,}"
+}
+
+ansi::reportScreenChars() {
+    ansi::report 19t "${ANSI_CSI}9;" t || return 1
+    printf '%s\n' "${ANSI_REPORT//;/,}"
+}
+
+ansi::reportTitle() {
+    ansi::report 21t "${ANSI_OSC}l" "$ANSI_ST" || return 1
+    printf '%s\n' "${ANSI_REPORT//;/,}"
+}
+
+ansi::reportWindowChars() {
+    ansi::report 18t "${ANSI_CSI}8;" t || return 1
+    printf '%s\n' "${ANSI_REPORT//;/,}"
+}
+
+ansi::reportWindowPixels() {
+    ansi::report 14t "${ANSI_CSI}4;" t || return 1
+    printf '%s\n' "${ANSI_REPORT//;/,}"
+}
+
+ansi::reportWindowPosition() {
+    ansi::report 13t "${ANSI_CSI}3;" t || return 1
+    printf '%s\n' "${ANSI_REPORT//;/,}"
+}
+
+ansi::reportWindowState() {
+    ansi::report 11t "$ANSI_CSI" t || return 1
+    case "$ANSI_REPORT" in
+        1)
+            printf 'open\n'
+            ;;
+
+        2)
+            printf 'iconified\n'
+            ;;
+
+        *)
+            printf 'unknown (%s)\n' "$ANSI_REPORT"
+            ;;
+    esac
+}
+
+ansi::reset() {
+    ansi::resetColor
+    ansi::resetFont
+    ansi::eraseDisplay 2
+    ansi::position "1;1"
+    ansi::showCursor
+}
+
+ansi::resetAttributes() {
+    printf '%s22;23;24;25;27;28;29;54;55m' "$ANSI_CSI"
+}
+
+ansi::resetBackground() {
+    printf '%s49m' "$ANSI_CSI"
+}
+
+ansi::resetColor() {
+    printf '%s0m' "$ANSI_CSI"
+}
+
+ansi::resetFont() {
+    printf '%s10m' "$ANSI_CSI"
+}
+
+ansi::resetForeground() {
+    printf '%s39m' "$ANSI_CSI"
+}
+
+ansi::resetIdeogram() {
+    printf '%s65m' "$ANSI_CSI"
+}
+
+ansi::restoreCursor() {
+    printf '%su' "$ANSI_CSI"
+}
+
+ansi::rgb() {
+    printf '%s38;2;%s;%s;%sm' "$ANSI_CSI" "$1" "$2" "$3"
+}
+
+ansi::saveCursor() {
+    printf '%ss' "$ANSI_CSI"
+}
+
+ansi::scrollDown() {
+    printf '%s%sT' "$ANSI_CSI" "${1-}"
+}
+
+ansi::scrollUp() {
+    printf '%s%sS' "$ANSI_CSI" "${1-}"
+}
+
+ansi::icon() {
+    printf '%s1;%s%s' "$ANSI_OSC" "${1-}" "$ANSI_ST"
+}
+
+ansi::title() {
+    printf '%s2;%s%s' "$ANSI_OSC" "${1-}" "$ANSI_ST"
+}
+
+ansi::showCursor() {
+    printf '%s?25h' "$ANSI_CSI"
+}
+
+ansi::showHelp() {
+    cat <<EOF
+Generate ANSI escape codes
+
+Please keep in mind that your terminal must support the code in order for you
+to see the effect properly.
+
+Usage
+    ansi [OPTIONS] [TEXT TO OUTPUT]
+
+Option processing stops at the first unknown option or at "--".  Options
+are applied in order as specified on the command line.  Unless --no-restore
+is used, the options are unapplied in reverse order, restoring your
+terminal to normal.
+
+Optional parameters are surrounded in brackets and use reasonable defaults.
+For instance, using --down will move the cursor down one line and --down=10
+moves the cursor down 10 lines.
+
+Display Manipulation
+    --insert-chars[=N], --insert-char[=N], --ich[=N]
+                             Insert blanks at cursor, shifting the line right.
+    --erase-display[=N], --ed[=N]
+                             Erase in display. 0=below, 1=above, 2=all,
+                             3=saved.
+    --erase-line[=N], --el[=N]
+                             Erase in line. 0=right, 1=left, 2=all.
+    --insert-lines[=N], --insert-line[=N], --il[=N]
+    --delete-lines[=N], --delete-line[=N], --dl[=N]
+    --delete-chars[=N], --delete-char[=N], --dch[=N]
+    --scroll-up[=N], --su[=N]
+    --scroll-down[=N], --sd[=N]
+    --erase-chars[=N], --erase-char[=N], --ech[=N]
+    --repeat[=N], --rep[=N]  Repeat preceding character N times.
+
+Cursor:
+    --up[=N], --cuu[=N]
+    --down[=N], --cud[=N]
+    --forward[=N], --cuf[=N]
+    --backward[=N], --cub[=N]
+    --next-line[=N], --cnl[=N]
+    --previous-line[=N], --prev-line[=N], --cpl[=N]
+    --column[=N], --cha[=N]
+    --position[=[ROW],[COL]], --cup[=[ROW],[=COL]]
+    --tab-forward[=N]        Move forward N tab stops.
+    --tab-backward[=N]       Move backward N tab stops.
+    --column-relative[=N], --hpr[=N]
+    --line[=N], --vpa[=N]
+    --line-relative[=N], --vpr[=N]
+    --save-cursor            Saves the cursor position.  Restores the cursor
+                             after writing text to the terminal unless
+                             --no-restore is also used.
+    --restore-cursor         Just restores the cursor.
+    --hide-cursor            Will automatically show cursor unless --no-restore
+                             is also used.
+    --show-cursor
+
+Text:
+    Attributes:
+        --bold, --faint, --normal
+        --italic, --fraktur, --plain
+        --underline, --double-underline, --no-underline
+        --blink, --rapid-blink, --no-blink
+        --inverse, --no-inverse
+        --invisible, --visible
+        --strike, --no-strike
+        --frame, --encircle, --no-border
+        --overline, --no-overline
+        --ideogram-right, --ideogram-right-double, --ideogram-left,
+        --ideogram-left-double, --ideogram-stress, --reset-ideogram
+        --font=NUM (NUM must be from 0 through 9 and 0 is the primary font)
+    Foreground:
+        --black, --red, --green, --yellow, --blue, --magenta, --cyan, --white,
+        --black-intense, --red-intense, --green-intense, --yellow-intense,
+        --blue-intense, --magenta-intense, --cyan-intense, --white-intense,
+        --color=CODE, --rgb=R,G,B
+    Background:
+        --bg-black, --bg-red, --bg-green, --bg-yellow, --bg-blue,
+        --bg-magenta, --bg-cyan, --bg-white, --bg-black-intense,
+        --bg-red-intense, --bg-green-intense, --bg-yellow-intense,
+        --bg-blue-intense, --bg-magenta-intense, --bg-cyan-intense,
+        --bg-white-intense, --bg-color=CODE, --bg-rgb=R,G,B
+    Reset:
+        --reset-attrib       Removes bold, italics, etc.
+        --reset-foreground   Sets foreground to default color.
+        --reset-background   Sets background to default color.
+        --reset-color        Resets attributes, foreground, background.
+        --reset-font         Switches back to the primary font.
+
+Report:
+    ** NOTE:  These require reading from stdin.  Results are sent to stdout.
+    ** If no response from terminal in 1 second, these commands fail.
+    --report-position        ROW,COL
+    --report-window-state    "open" or "iconified"
+    --report-window-position X,Y
+    --report-window-pixels   HEIGHT,WIDTH
+    --report-window-chars    ROWS,COLS
+    --report-screen-chars    ROWS,COLS of the entire screen
+    --report-icon
+    --report-title
+
+Miscellaneous:
+    --color-table            Display a color table.
+    --color-codes            Show the different color codes.
+    --icon=NAME              Set the terminal's icon name.
+    --title=TITLE            Set the terminal's window title.
+    --no-restore             Do not issue reset codes when changing colors.
+                             For example, if you change the color to green,
+                             normally the color is restored to default
+                             afterwards.  With this flag, the color will
+                             stay green even when the command finishes.
+    -n, --no-newline         Suppress newline at the end of the line.
+    --bell                   Add the terminal's bell sequence to the output.
+    --reset                  Reset colors, clear screen, show cursor, move
+                             cursor to (1,1), and reset the font.
+EOF
+}
+
+ansi::strike() {
+    printf '%s9m' "$ANSI_CSI"
+}
+
+ansi::tabBackward() {
+    printf '%s%sZ' "$ANSI_CSI" "${1-}"
+}
+
+ansi::tabForward() {
+    printf '%s%sI' "$ANSI_CSI" "${1-}"
+}
+
+ansi::underline() {
+    printf '%s4m' "$ANSI_CSI"
+}
+
+ansi::up() {
+    printf '%s%sA' "$ANSI_CSI" "${1-}"
+}
+
+ansi::visible() {
+    printf '%s28m' "$ANSI_CSI"
+}
+
+ansi::white() {
+    printf '%s37m' "$ANSI_CSI"
+}
+
+ansi::whiteIntense() {
+    printf '%s97m' "$ANSI_CSI"
+}
+
+ansi::yellow() {
+    printf '%s33m' "$ANSI_CSI"
+}
+
+ansi::yellowIntense() {
+    printf '%s93m' "$ANSI_CSI"
+}
+
+ansi() {
+    local addNewline arg b g m r readOptions restoreText restoreCursorPosition restoreCursorVisibility supported triggerRestore
+    local m10 m22 m23 m24 m25 m27 m28 m29 m39 m49 m54 m55 m65
+
+    addNewline=true
+    m10=
+    m22=
+    m23=
+    m24=
+    m25=
+    m27=
+    m28=
+    m29=
+    m39=
+    m49=
+    m54=
+    m55=
+    m65=
+    readOptions=true
+    restoreCursorPosition=false
+    restoreCursorVisibility=false
+    restoreText=false
+    supported=true
+    triggerRestore=true
+
+    if ! ansi::isAnsiSupported; then
+        supported=false
+    fi
+
+    while $readOptions && [[ $# -gt 0 ]]; do
+        case "$1" in
+            --help | -h | -\?)
+                ansi::showHelp
+                return 0
+                ;;
+
+            # Display Manipulation
+            --insert-chars | --insert-char | --ich)
+                $supported && ansi::insertChars
+                ;;
+
+            --insert-chars=* | --insert-char=* | --ich=*)
+                $supported && ansi::insertChars "${1#*=}"
+                ;;
+
+            --erase-display | --ed)
+                $supported && ansi::eraseDisplay
+                ;;
+
+            --erase-display=* | --ed=*)
+                $supported && ansi::eraseDisplay "${1#*=}"
+                ;;
+
+            --erase-line | --el)
+                $supported && ansi::eraseLine
+                ;;
+
+            --erase-line=* | --el=*)
+                $supported && ansi::eraseLine "${1#*=}"
+                ;;
+
+            --insert-lines | --insert-line | --il)
+                $supported && ansi::insertLines
+                ;;
+
+            --insert-lines=* | --insert-line=* | --il=*)
+                $supported && ansi::insertLines "${1#*=}"
+                ;;
+
+            --delete-lines | --delete-line | --dl)
+                $supported && ansi::deleteLines
+                ;;
+
+            --delete-lines=* | --delete-line=* | --dl=*)
+                $supported && ansi::deleteLines "${1#*=}"
+                ;;
+
+            --delete-chars | --delete-char | --dch)
+                $supported && ansi::deleteChars
+                ;;
+
+            --delete-chars=* | --delete-char=* | --dch=*)
+                $supported && ansi::deleteChars "${1#*=}"
+                ;;
+
+            --scroll-up | --su)
+                $supported && ansi::scrollUp
+                ;;
+
+            --scroll-up=* | --su=*)
+                $supported && ansi::scrollUp "${1#*=}"
+                ;;
+
+            --scroll-down | --sd)
+                $supported && ansi::scrollDown
+                ;;
+
+            --scroll-down=* | --sd=*)
+                $supported && ansi::scrollDown "${1#*=}"
+                ;;
+
+            --erase-chars | --erase-char | --ech)
+                $supported && ansi::eraseChars
+                ;;
+
+            --erase-chars=* | --erase-char=* | --ech=*)
+                $supported && ansi::eraseChars "${1#*=}"
+                ;;
+
+            --repeat | --rep)
+                $supported && ansi::repeat
+                ;;
+
+            --repeat=* | --rep=*)
+                $supported && ansi::repeat "${1#*=}"
+                ;;
+
+            # Cursor Positioning
+            --up | --cuu)
+                $supported && ansi::up
+                ;;
+
+            --up=* | --cuu=*)
+                $supported && ansi::up "${1#*=}"
+                ;;
+
+            --down | --cud)
+                $supported && ansi::down
+                ;;
+
+            --down=* | --cud=*)
+                $supported && ansi::down "${1#*=}"
+                ;;
+
+            --forward | --cuf)
+                $supported && ansi::forward
+                ;;
+
+            --forward=* | --cuf=*)
+                $supported && ansi::forward "${1#*=}"
+                ;;
+
+            --backward | --cub)
+                $supported && ansi::backward
+                ;;
+
+            --backward=* | --cub=*)
+                $supported && ansi::backward "${1#*=}"
+                ;;
+
+            --next-line | --cnl)
+                $supported && ansi::nextLine
+                ;;
+
+            --next-line=* | --cnl=*)
+                $supported && ansi::nextLine "${1#*=}"
+                ;;
+
+            --previous-line | --prev-line | --cpl)
+                $supported && ansi::previousLine
+                ;;
+
+            --previous-line=* | --prev-line=* | --cpl=*)
+                $supported && ansi::previousLine "${1#*=}"
+                ;;
+
+            --column | --cha)
+                $supported && ansi::column
+                ;;
+
+            --column=* | --cha=*)
+                $supported && ansi::column "${1#*=}"
+                ;;
+
+            --position | --cup)
+                $supported && ansi::position
+                ;;
+
+            --position=* | --cup=*)
+                $supported && ansi::position "${1#*=}"
+                ;;
+
+            --tab-forward | --cht)
+                $supported && ansi::tabForward
+                ;;
+
+            --tab-forward=* | --cht=*)
+                $supported && ansi::tabForward "${1#*=}"
+                ;;
+
+            --tab-backward | --cbt)
+                $supported && ansi::tabBackward
+                ;;
+
+            --tab-backward=* | --cbt=*)
+                $supported && ansi::tabBackward "${1#*=}"
+                ;;
+
+            --column-relative | --hpr)
+                $supported && ansi::columnRelative
+                ;;
+
+            --column-relative=* | --hpr=*)
+                $supported && ansi::columnRelative "${1#*=}"
+                ;;
+
+            --line | --vpa)
+                $supported && ansi::line
+                ;;
+
+            --line=* | --vpa=*)
+                $supported && ansi::line "${1#*=}"
+                ;;
+
+            --line-relative | --vpr)
+                $supported && ansi::lineRelative
+                ;;
+
+            --line-relative=* | --vpr=*)
+                $supported && ansi::lineRelative "${1#*=}"
+                ;;
+
+            --save-cursor)
+                $supported && ansi::saveCursor
+                restoreCursorPosition=true
+                ;;
+
+            --restore-cursor)
+                $supported && ansi::restoreCursor
+                ;;
+
+            --hide-cursor)
+                $supported && ansi::hideCursor
+                restoreCursorVisibility=true
+                ;;
+
+            --show-cursor)
+                $supported && ansi::showCursor
+                ;;
+
+            # Colors - Attributes
+            --bold)
+                $supported && ansi::bold
+                restoreText=true
+                m22="22;"
+                ;;
+
+            --faint)
+                $supported && ansi::faint
+                restoreText=true
+                m22="22;"
+                ;;
+
+            --italic)
+                $supported && ansi::italic
+                restoreText=true
+                m23="23;"
+                ;;
+
+            --underline)
+                $supported && ansi::underline
+                restoreText=true
+                m24="24;"
+                ;;
+
+            --blink)
+                $supported && ansi::blink
+                restoreText=true
+                m25="25;"
+                ;;
+
+            --rapid-blink)
+                $supported && ansi::rapidBlink
+                restoreText=true
+                m25="25;"
+                ;;
+
+            --inverse)
+                $supported && ansi::inverse
+                restoreText=true
+                m27="27;"
+                ;;
+
+            --invisible)
+                $supported && ansi::invisible
+                restoreText=true
+                m28="28;"
+                ;;
+
+            --strike)
+                $supported && ansi::strike
+                restoreText=true
+                m29="29;"
+                ;;
+
+            --font|--font=0)
+                $supported && ansi::resetFont
+                ;;
+
+            --font=[123456789])
+                $supported && ansi::font "${1#*=}"
+                restoreText=true
+                m10="10;"
+                ;;
+
+            --fraktur)
+                $supported && ansi::fraktur
+                restoreText=true
+                m23="23;"
+                ;;
+
+            --double-underline)
+                $supported && ansi::doubleUnderline
+                restoreText=true
+                m24="24;"
+                ;;
+
+            --normal)
+                $supported && ansi::normal
+                ;;
+
+            --plain)
+                $supported && ansi::plain
+                ;;
+
+            --no-underline)
+                $supported && ansi::noUnderline
+                ;;
+
+            --no-blink)
+                $supported && ansi::noBlink
+                ;;
+
+            --no-inverse)
+                $supported && ansi::noInverse
+                ;;
+
+            --visible)
+                $supported && ansi::visible
+                ;;
+
+            --no-strike)
+                $supported && ansi::noStrike
+                ;;
+
+            --frame)
+                $supported && ansi::frame
+                restoreText=true
+                m54="54;"
+                ;;
+
+            --encircle)
+                $supported && ansi::encircle
+                restoreText=true
+                m54="54;"
+                ;;
+
+            --overline)
+                $supported && ansi::overline
+                restoreText=true
+                m55="55;"
+                ;;
+
+            --no-border)
+                $supported && ansi::noBorder
+                ;;
+
+            --no-overline)
+                $supported && ansi::noOverline
+                ;;
+
+            # Colors - Foreground
+            --black)
+                $supported && ansi::black
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --red)
+                $supported && ansi::red
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --green)
+                $supported && ansi::green
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --yellow)
+                $supported && ansi::yellow
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --blue)
+                $supported && ansi::blue
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --magenta)
+                $supported && ansi::magenta
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --cyan)
+                $supported && ansi::cyan
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --white)
+                $supported && ansi::white
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --black-intense)
+                $supported && ansi::blackIntense
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --red-intense)
+                $supported && ansi::redIntense
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --green-intense)
+                $supported && ansi::greenIntense
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --yellow-intense)
+                $supported && ansi::yellowIntense
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --blue-intense)
+                $supported && ansi::blueIntense
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --magenta-intense)
+                $supported && ansi::magentaIntense
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --cyan-intense)
+                $supported && ansi::cyanIntense
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --white-intense)
+                $supported && ansi::whiteIntense
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --rgb=*,*,*)
+                r=${1#*=}
+                b=${r##*,}
+                g=${r#*,}
+                g=${g%,*}
+                r=${r%%,*}
+                $supported && ansi::rgb "$r" "$g" "$b"
+                restoreText=true
+                m39="39;"
+                ;;
+
+            --color=*)
+                $supported && ansi::color "${1#*=}"
+                restoreText=true
+                m39="39;"
+                ;;
+
+            # Colors - Background
+            --bg-black)
+                $supported && ansi::bgBlack
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-red)
+                $supported && ansi::bgRed
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-green)
+                $supported && ansi::bgGreen
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-yellow)
+                $supported && ansi::bgYellow
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-blue)
+                $supported && ansi::bgBlue
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-magenta)
+                $supported && ansi::bgMagenta
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-cyan)
+                $supported && ansi::bgCyan
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-white)
+                $supported && ansi::bgWhite
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-black-intense)
+                $supported && ansi::bgBlackIntense
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-red-intense)
+                $supported && ansi::bgRedIntense
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-green-intense)
+                $supported && ansi::bgGreenIntense
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-yellow-intense)
+                $supported && ansi::bgYellowIntense
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-blue-intense)
+                $supported && ansi::bgBlueIntense
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-magenta-intense)
+                $supported && ansi::bgMagentaIntense
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-cyan-intense)
+                $supported && ansi::bgCyanIntense
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-white-intense)
+                $supported && ansi::bgWhiteIntense
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-rgb=*,*,*)
+                r=${1#*=}
+                b=${r##*,}
+                g=${r#*,}
+                g=${g%,*}
+                r=${r%%,*}
+                $supported && ansi::bgRgb "$r" "$g" "$b"
+                restoreText=true
+                m49="49;"
+                ;;
+
+            --bg-color=*)
+                $supported && ansi::bgColor "${1#*=}"
+                restoreText=true
+                m49="49;"
+                ;;
+
+            # Colors - Reset
+            --reset-attrib)
+                $supported && ansi::resetAttributes
+                ;;
+
+            --reset-foreground)
+                $supported && ansi::resetForeground
+                ;;
+
+            --reset-background)
+                $supported && ansi::resetBackground
+                ;;
+
+            --reset-color)
+                $supported && ansi::resetColor
+                ;;
+
+            --reset-font)
+                $supported && ansi::resetFont
+                ;;
+
+            # Reporting
+            --report-position)
+                $supported || return 1
+                ansi::reportPosition || return $?
+                ;;
+
+            --report-window-state)
+                $supported || return 1
+                ansi::reportWindowState || return $?
+                ;;
+
+            --report-window-position)
+                $supported || return 1
+                ansi::reportWindowPosition || return $?
+                ;;
+
+            --report-window-pixels)
+                $supported || return 1
+                ansi::reportWindowPixels || return $?
+                ;;
+
+            --report-window-chars)
+                $supported || return 1
+                ansi::reportWindowChars || return $?
+                ;;
+
+            --report-screen-chars)
+                $supported || return 1
+                ansi::reportScreenChars || return $?
+                ;;
+
+            --report-icon)
+                $supported || return 1
+                ansi::reportIcon || return $?
+                ;;
+
+            --report-title)
+                $supported || return 1
+                ansi::reportTitle || return $?
+                ;;
+
+            --ideogram-right)
+                $supported && ansi::ideogramRight
+                restoreText=true
+                m65="65;"
+                ;;
+
+            --ideogram-right-double)
+                $supported && ansi::ideogramRightDouble
+                restoreText=true
+                m65="65;"
+                ;;
+
+            --ideogram-left)
+                $supported && ansi::ideogramLeft
+                restoreText=true
+                m65="65;"
+                ;;
+
+            --ideogram-left-double)
+                $supported && ansi::ideogramLeftDouble
+                restoreText=true
+                m65="65;"
+                ;;
+
+            --ideogram-stress)
+                $supported && ansi::ideogramStress
+                restoreText=true
+                m65="65;"
+                ;;
+
+            --reset-ideogram)
+                $supported && ansi::resetIdeogram
+                ;;
+
+            # Miscellaneous
+            --color-codes)
+                if ! $supported; then
+                    echo "ANSI is not supported in this terminal."
+                else
+                    ansi::colorCodes
+                fi
+
+                return 0
+                ;;
+
+            --color-table)
+                if ! $supported; then
+                    echo "ANSI is not supported in this terminal."
+                else
+                    ansi::colorTable
+                fi
+
+                return 0
+                ;;
+
+            --icon)
+                $supported && ansi::icon ""
+                ;;
+
+            --icon=*)
+                $supported && ansi::icon "${1#*=}"
+                ;;
+
+            --title)
+                $supported && ansi::title ""
+                ;;
+
+            --title=*)
+                $supported && ansi::title "${1#*=}"
+                ;;
+
+            --no-restore)
+                triggerRestore=false
+                ;;
+
+            -n | --no-newline)
+                addNewline=false
+                ;;
+
+            --bell)
+                ansi::bell
+                ;;
+
+            --reset)
+                $supported || return 0
+                ansi::reset
+                ;;
+
+            --)
+                readOptions=false
+                shift
+                ;;
+
+            *)
+                readOptions=false
+                ;;
+        esac
+
+        if $readOptions; then
+            shift
+        fi
+    done
+
+    printf '%s' "${1-}"
+
+    if [[ "$#" -gt 1 ]]; then
+        shift
+
+        for arg in "$@"; do
+            printf '%s%s' "${IFS:0:1}" "$arg"
+        done
+    fi
+
+    if $supported && $triggerRestore; then
+        if $restoreCursorPosition; then
+            ansi::restoreCursor
+        fi
+
+        if $restoreCursorVisibility; then
+            ansi::showCursor
+        fi
+
+        if $restoreText; then
+            m="$m10$m22$m23$m24$m25$m27$m28$m29$m39$m49$m54$m55$m65"
+            printf '%s%sm' "$ANSI_CSI" "${m%;}"
+        fi
+    fi
+
+    if $addNewline; then
+        printf '\n'
+    fi
+}
+
+# --- bpm bundle: arg 2.0.0, libarg ---
+#!/usr/bin/env bash
+#
+# Parse arguments and options. Needs assign and is; bpm loads them first
+# (see bpm.ini).
+
+# Retrieves a single argument from the list of arguments.  It's similar to
+# `arg::getOption`, except it only returns non-options that were passed to a
+# function.
+#
+# $1    - Name of the variable that should get the result.
+# $2    - Index of the non-option argument, starting with 0.  Negative
+#         numbers count back from the end.
+# $3-$@ - Command line arguments to parse.  Typically you use `"$@"` here.
+#
+# Examples
+#
+#   # Get the first non-option and place it into $name
+#   # If the argument does not exist, sets $name to ""
+#   arg::getArgument name 0 "$@"
+#
+# Returns 1 if the variable name or the index is invalid. Returns errors if
+# any other functions generate them.
+arg::getArgument() {
+    local args index target
+
+    target=${1-}
+    index=${2-}
+    shift 2 || return 1
+
+    # The name is passed to "local" and assigned by reference, where an
+    # array subscript would be evaluated. Only allow plain variable names.
+    if [[ "$target" != [a-zA-Z_]* || "$target" == *[!a-zA-Z0-9_]* ]]; then
+        return 1
+    fi
+
+    # The index is used in an array subscript, which is evaluated as
+    # arithmetic. Only allow whole numbers. Negative numbers count from the
+    # end. "10#" stops a leading zero from meaning octal.
+    if [[ "$index" == -* ]]; then
+        index=${index:1}
+        [[ -n "$index" && "$index" != *[!0-9]* ]] || return 1
+        index=$((0 - 10#$index))
+    else
+        [[ -n "$index" && "$index" != *[!0-9]* ]] || return 1
+        index=$((10#$index))
+    fi
+
+    arg::getArguments args "$@" || return $?
+
+    if [[ "$index" -lt 0 ]]; then
+        index=$((${#args[@]} + index))
+
+        if [[ "$index" -lt 0 ]]; then
+            index=${#args[@]}
+        fi
+    fi
+
+    local "$target" && assign::value "$target" "${args[$index]-}"
+}
+
+
+# Grab all non-option arguments and return them as an array.
+#
+# $1    - Name of variable that should receive the result.
+# $2-$@ - Command line arguments to parse.  Typically this is `"$@"`.
+#
+# Examples
+#
+#   # Any non-option arguments are placed into $arguments.
+#   # If there were none, $arguments is set to an empty list.
+#   arg::getArguments arguments "$@"
+#
+# Returns 1 if the variable name is invalid.
+arg::getArguments() {
+    local args prefix target
+
+    args=()
+    target=${1-}
+    prefix="-"
+    shift
+
+    # The name is passed to "local" and assigned by reference, where an
+    # array subscript would be evaluated. Only allow plain variable names.
+    if [[ "$target" != [a-zA-Z_]* || "$target" == *[!a-zA-Z0-9_]* ]]; then
+        return 1
+    fi
+
+    while [[ $# -gt 0 ]]; do
+        if [[ "${1:0:1}" != "$prefix" ]]; then
+            args[${#args[@]}]=$1
+        elif [[ "$1" == "--" ]]; then
+            #: Longer than 1 char, so can't ever match.
+            prefix="XX"
+        fi
+
+        shift
+    done
+
+    # shellcheck disable=SC2068
+    local "$target" && assign::array "$target" ${args[@]+"${args[@]}"}
+}
+
+
+# Retrieve a named option from the list of arguments.
+#
+# $1    - Name of variable where the value will be stored.
+# $2    - Option's name.  May have leading hyphens (eg. `--option-name` and
+#         `option-name` are both valid).
+# $3-$@ - Arguments to parse.  Typically this is `"$@"`.
+#
+# This splits up single-hyphen options. Thus, if `-abc` goes in, it is treated
+# as `-a` and `-b` and `-c` individually.
+#
+# Examples
+#
+#   # If --verbose=XYZ is passed, $verboseOption will be set to "XYZ".
+#   # If --verbose= is passed (empty value), $verboseOption is set to "".
+#   # If --verbose is passed without a value, $verboseOption is set to "true".
+#   # If --verbose is not passed at all, $verboseOption is set to "".
+#   arg::getOption verboseOption verbose "$@"
+#
+#   # Split single-hyphen options:
+#   # Assuming that -abc is passed in ...
+#   arg::getOption letterC c "$@"
+#   arg::getOption letterD d "$@"
+#   echo "$letterC" # Echos "true"
+#   echo "$letterD" # Echos nothing
+#
+# Returns 1 if the variable name is invalid.
+arg::getOption() {
+    local arg name target returnValue value
+
+    target=${1-}
+    name=${2-}
+    shift 2 || return 1
+
+    # The name is passed to "local" and assigned by reference, where an
+    # array subscript would be evaluated. Only allow plain variable names.
+    if [[ "$target" != [a-zA-Z_]* || "$target" == *[!a-zA-Z0-9_]* ]]; then
+        return 1
+    fi
+
+    while [[ "${name:0:1}" == "-" ]]; do
+        name="${name:1}"
+    done
+
+    returnValue=""
+    arg::safeName name "$name" || return $?
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --)
+                # End of processing options.
+                break
+                ;;
+
+            --*)
+                #: Long option
+                value=true
+                arg=${1:2}
+
+                if [[ "$arg" == *=* ]]; then
+                    value=${arg#*=}
+                    arg=${arg%%=*}
+                fi
+
+                arg::safeName arg "$arg" || return $?
+
+                if [[ "$arg" == "$name" ]]; then
+                    returnValue="$value"
+                fi
+                ;;
+
+            -*)
+                #: Short option
+                arg="${1:1}"
+
+                while [[ -n "$arg" ]]; do
+                    if [[ "${arg:0:1}" == "$name" ]]; then
+                        returnValue=true
+                    fi
+
+                    arg="${arg:1}"
+                done
+                ;;
+        esac
+
+        shift
+    done
+
+    local "$target" && assign::value "$target" "$returnValue"
+}
+
+
+# Get all options from a list of arguments and return a list without any
+# processing.
+#
+# $1    - Name of variable where the array will be stored.
+# $2-$@ - Arguments that are to be parsed.  Typically this is `"$@"`.
+#
+# This does not split up single-hyphen options. That's because the purpose
+# of this function is to simply extract all options from a list of
+# arguments that were passed to a function.
+#
+# Examples:
+#
+#   arg::getOptions opts "$@"
+#   # $opts is now a list of all options that were passed to the script.
+#   # $opts is unprocessed, so "-abc" would still be kept as "-abc" instead
+#   # of converting to "-a", "-b", and "-c".
+#
+# Returns 1 if the variable name is invalid.
+arg::getOptions() {
+    local options prefix target
+
+    options=()
+    target=${1-}
+    prefix="-"
+    shift
+
+    # The name is passed to "local" and assigned by reference, where an
+    # array subscript would be evaluated. Only allow plain variable names.
+    if [[ "$target" != [a-zA-Z_]* || "$target" == *[!a-zA-Z0-9_]* ]]; then
+        return 1
+    fi
+
+    while [[ $# -gt 0 ]]; do
+        if [[ "${1:0:1}" == "$prefix" ]]; then
+            if [[ "$1" == "--" ]]; then
+                #: Longer than 1 char, so can't ever match.
+                prefix="XX"
+            else
+                options[${#options[@]}]=$1
+            fi
+        fi
+
+        shift
+    done
+
+    # shellcheck disable=SC2068
+    local "$target" && assign::array "$target" ${options[@]+"${options[@]}"}
+}
+
+
+# Confirm that there's a specific number of arguments and that those
+# arguments are not empty. Options are not counted.
+#
+# $1    - Number of elements that are required.
+# $2-$@ - Command line arguments to parse.  Typically this is `"$@"`.
+#
+# Examples
+#
+#   # Ensure the $@ has 4 non-empty arguments.
+#   arg::requireArguments 4 "$@"
+#
+#   # This would fail the test and return 1 because the second argument is
+#   # empty.
+#   array=(first "" third)
+#   arg::requireArguments 3 "${array[@]}"
+#
+#   # This one requires exactly two arguments, which is correct. The options
+#   # are ignored.
+#   array=(--option1=value --option2 argument1 --option2=again argument2)
+#   arg::requireArguments 2 "${array[@]}"
+#
+# Returns true (0) if arguments are present and have non-empty values, 1 if
+# not. If incorrect arguments are passed, this returns 2.
+arg::requireArguments() {
+    local arg args count
+
+    arg::getArgument count 0 "$@" || return $?
+
+    # The count is used in arithmetic, which would evaluate array
+    # subscripts. Only allow whole numbers.
+    if [[ -z "$count" || "$count" == *[!0-9]* ]]; then
+        return 2
+    fi
+
+    arg::getArguments args "$@" || return $?
+
+    #: Add 1 to the count in order to compensate for the count itself.
+    #: "10#" stops a leading zero from meaning octal.
+    count=$((10#$count + 1))
+
+    if [[ "${#args[@]}" -ne "$count" ]]; then
+        return 1
+    fi
+
+    for arg in "${args[@]}"; do
+        if [[ -z "$arg" ]]; then
+            return 1
+        fi
+    done
+
+    return 0
+}
+
+
+# Guarantee that some options are passed to a script.  This is typically used
+# within a role or a formula's `run` or `depends` script.  The error reporter
+# can be overridden so the library function can be used in external scripts as
+# well.  If any options are missing, this function returns an error status
+# code and calls `arg::requireOptionsFailure` once for each missing argument.
+#
+# $1-$x - Required option names. Leading hyphens may be omitted.
+# --    - A double hyphen separates the required options from the argument
+#         list.
+# $y-$@ - The list of arguments.  Typically this is `"$@"`.
+#
+# Examples
+#
+#   # Test to make sure this function or file received both
+#   # "access-key" and "secret-key"
+#   arg::requireOptions --access-key --secret-key -- "$@"
+#
+#   # Same as above - you may include or exclude the leading hyphens before
+#   # the required options. You still need to use "--" to separate the two
+#   # lists.
+#   arg::requireOptions access-key secret-key -- "$@"
+#
+#   # Use your own reporter and make sure that both --mom and --dad are set.
+#   # This would get called once for each option that is missing.
+#   missingOption() {
+#       echo "Hey, you need to specify --$1 as an argument"
+#   }
+#   ARG_REQUIRE_OPTIONS_FAILURE=missingOption \
+#       arg::requireOptions --mom --dad -- "$@"
+#
+# Returns zero if options exist, one if they do not.
+arg::requireOptions() {
+    local arg result seeking value
+
+    seeking=()
+    result=0
+
+    while [[ $# -gt 0 ]] && [[ "$1" != "--" ]]; do
+        arg="$1"
+
+        # Remove hyphens
+        while [[ "${arg:0:1}" == "-" ]]; do
+            arg="${arg:1}"
+        done
+
+        seeking[${#seeking[@]}]=$arg
+        shift
+    done
+
+    if [[ ${#seeking[@]} -eq 0 ]]; then
+        # No arguments are required
+        return 0
+    fi
+
+    shift
+
+    for arg in "${seeking[@]}"; do
+        value=""
+        arg::getOption value "$arg" "$@" || return $?
+
+        if [[ -z "$value" ]]; then
+            arg::requireOptionsFailure "$arg"
+            result=1
+        fi
+    done
+
+    return $result
+}
+
+
+# Default failure reporter for `arg::requireOptions`. Override this function
+# with one of your own or set `$ARG_REQUIRE_OPTIONS_FAILURE` to call another
+# function.
+#
+# $1                           - Option that was not specified.
+# $ARG_REQUIRE_OPTIONS_FAILURE - Alternate function or command to call with
+#                                the same arguments as was passed to this
+#                                function.
+#
+# Returns nothing.
+arg::requireOptionsFailure() {
+    local message
+
+    printf -v message $"Missing required option: --%s" "$1"
+
+    if [[ -n "${ARG_REQUIRE_OPTIONS_FAILURE-}" ]]; then
+        "$ARG_REQUIRE_OPTIONS_FAILURE" "$1"
+    elif is::function log::error; then
+        # Soft dependency on log library. Use it when it is available.
+        log::error "$message"
+    else
+        echo "$message" >&2
+    fi
+}
+
+
+# Change a string so it is a valid variable name in Bash.
+#
+# $1 - Name of the variable that should receive the altered string.
+# $2 - The string we are making safe.
+#
+# You can't use variables like `$ABC-DEF` because the hyphen is invalid
+# for a variable's name. This function will turn the hyphen and other invalid
+# characters into an underscore. This is a one-way transform because it maps
+# all invalid characters to an underscore and there's no way to determine
+# what the original character was.
+#
+# Some extensive testing was done for `tomdoc.sh` and Bash variable names
+# can have a leading character of `[A-Za-z_]`, while subsequent characters can
+# be `[A-Za-z0-9=_]`.
+#
+# Examples
+#
+#   arg::safeName fixed "ABC-DEF"
+#   # $fixed is "ABC_DEF"
+#
+# Returns 1 if the variable name is invalid.
+arg::safeName() {
+    local safe
+
+    # The name is passed to "local" and assigned by reference, where an
+    # array subscript would be evaluated. Only allow plain variable names.
+    if [[ "${1-}" != [a-zA-Z_]* || "${1-}" == *[!a-zA-Z0-9_]* ]]; then
+        return 1
+    fi
+
+    safe=${2-}
+
+    if [[ "$safe" =~ ^[^A-Za-z_] ]]; then
+        safe="_${safe:1}"
+    fi
+
+    # Quote the match so characters such as "*", "?" and a backslash are
+    # replaced literally instead of being used as a pattern.
+    while [[ "$safe" =~ [^A-Za-z0-9=_] ]]; do
+        safe=${safe//"${BASH_REMATCH[0]}"/_}
+    done
+
+    local "$1" && assign::value "$1" "$safe"
+}
+
+# --- bpm bundle: readkey 2.0.0, libreadkey ---
+#!/usr/bin/env bash
+# Based off key sequences found at the following sources:
+# http://www.cs.columbia.edu/~ricardo/misc/Eterm_reference.html
+# http://www.cs.ucsb.edu/~mikec/cs32/misc/demos/libs/rogue5.4.4/mdport.c
+
+# Bash 3 and Bash 4.0 do not have "read -N", so they use "read -n", which
+# returns an empty string for a newline. In Bash 3, "read -n" reads bytes
+# instead of characters and decimal timeouts are not supported.
+if [[ "${BASH_VERSINFO[0]}" -lt 4 ]] || [[ "${BASH_VERSINFO[0]}" == 4 && "${BASH_VERSINFO[1]}" == 0 ]]; then
+    # Reads a single character into the variable specified as $1
+    readkey::char() {
+        local __readkey__char__char
+
+        # Only allow plain variable names. An array subscript would be
+        # evaluated when the value is assigned.
+        if [[ "${1-}" != [a-zA-Z_]* || "$1" == *[!a-zA-Z0-9_]* ]]; then
+            return 1
+        fi
+
+        IFS='' read -s -r -n 1 __readkey__char__char || return $?
+        __readkey__char__char=${__readkey__char__char:=$'\n'}
+        printf -v "$1" %s "$__readkey__char__char"
+    }
+
+    if [[ "${BASH_VERSINFO[0]}" -lt 4 ]]; then
+        # Reads a single character into the variable specified as $1
+        # This should exit quickly. It's to detect if there's another
+        # key in the buffer.
+        # Decimal timeouts are not supported
+        readkey::fast() {
+            local __readkey__fast__char
+
+            if [[ "${1-}" != [a-zA-Z_]* || "$1" == *[!a-zA-Z0-9_]* ]]; then
+                return 1
+            fi
+
+            IFS='' read -s -r -n 1 -t 1 __readkey__fast__char || return $?
+            __readkey__fast__char=${__readkey__fast__char:=$'\n'}
+            printf -v "$1" %s "$__readkey__fast__char"
+        }
+    else
+        # Reads a single character into the variable specified as $1
+        # This should exit quickly. It's to detect if there's another
+        # key in the buffer.
+        # 0.01 seconds works down to 1200 cps
+        readkey::fast() {
+            local __readkey__fast__char
+
+            if [[ "${1-}" != [a-zA-Z_]* || "$1" == *[!a-zA-Z0-9_]* ]]; then
+                return 1
+            fi
+
+            IFS='' read -s -r -n 1 -t 0.01 __readkey__fast__char || return $?
+            __readkey__fast__char=${__readkey__fast__char:=$'\n'}
+            printf -v "$1" %s "$__readkey__fast__char"
+        }
+    fi
+else
+    # Reads a single character into the variable specified as $1
+    readkey::char() {
+        # Only allow plain variable names. An array subscript would be
+        # evaluated when the value is assigned.
+        if [[ "${1-}" != [a-zA-Z_]* || "$1" == *[!a-zA-Z0-9_]* ]]; then
+            return 1
+        fi
+
+        # Bash 4.1 through 4.3 strip IFS whitespace even with -N.
+        IFS='' read -s -r -N 1 "$1"
+    }
+
+    # Reads a single character into the variable specified as $1
+    # This should exit quickly. It's to detect if there's another
+    # key in the buffer.
+    # 0.01 seconds works down to 1200 cps
+    readkey::fast() {
+        if [[ "${1-}" != [a-zA-Z_]* || "$1" == *[!a-zA-Z0-9_]* ]]; then
+            return 1
+        fi
+
+        IFS='' read -s -r -N 1 -t 0.01 "$1"
+    }
+fi
+
+# Reads a single character into the variable specified as $1. When it
+# is an escape, the rest of the escape sequence is read as well.
+#
+# Exits successfully when one or more characters were read.
+readkey::sequence() {
+    local __readkey__sequence__keepGoing __readkey__sequence__more __readkey__sequence__result __readkey__sequence__status
+
+    if [[ "${1-}" != [a-zA-Z_]* || "$1" == *[!a-zA-Z0-9_]* ]]; then
+        return 1
+    fi
+
+    __readkey__sequence__result=
+
+    # Nothing is read at the end of the input.
+    readkey::char __readkey__sequence__result || {
+        __readkey__sequence__status=$?
+        printf -v "$1" %s ""
+
+        return "$__readkey__sequence__status"
+    }
+
+    if [[ "$__readkey__sequence__result" == $'\x1b' ]]; then
+        if readkey::fast __readkey__sequence__more; then
+            if [[ "$__readkey__sequence__more" == $'\x1b' ]]; then
+                # Capture double-escape sequences
+                __readkey__sequence__result+=$__readkey__sequence__more
+
+                # The second escape could be the last character.
+                if ! readkey::fast __readkey__sequence__more; then
+                    __readkey__sequence__more=
+                fi
+            fi
+
+            __readkey__sequence__result+=$__readkey__sequence__more
+
+            case $__readkey__sequence__more in
+                O|'['|$'\x1bO'|$'\x1b[')
+                    # Keep reading until we hit a non-number
+                    __readkey__sequence__keepGoing=true
+
+                    while $__readkey__sequence__keepGoing; do
+                        if readkey::fast __readkey__sequence__more; then 
+                            __readkey__sequence__result+=$__readkey__sequence__more
+
+                            case $__readkey__sequence__more in
+                                0|1|2|3|4|5|6|7|8|9|';')
+                                    ;;
+                                *)
+                                    __readkey__sequence__keepGoing=false
+                            esac
+                        else
+                            __readkey__sequence__keepGoing=false
+                        fi
+                    done
+            esac
+        fi
+    fi
+
+    printf -v "$1" %s "$__readkey__sequence__result"
+}
+
+
+# Read a key code or escape sequence.
+#
+# $1 - Destination variable that will hold the single character
+#      or the token.
+# $2 - When set to a non-empty value, this gets the more complex
+#      code. When not, the tokens are simplified.
+#
+# Reads a key code from the terminal. If it is an escape sequence,
+# the whole sequence is read and the character is replaced with
+# a token that's easier to use (think "ESC" instead of $'\x1b').
+# Unknown escape sequences are replaced with an UNKNOWN token,
+# "UNKNOWN-ESCAPE-SEQUENCE:" followed by the raw sequence exactly as
+# it was read, including the leading escape character. For example,
+# $'\x1b[99~' becomes $'UNKNOWN-ESCAPE-SEQUENCE:\x1b[99~'.
+# When there are key modifiers, such as "shift", they are added
+# to the token, alphabetically, after a plus. For instance, there's
+# ARROW_UP+CONTROL+SHIFT.
+#
+# When the codes are simplified, the modifiers are removed and
+# information about the source (keypad or not) is also redacted.
+# Some tokens are replaced with the character they represent.
+#
+# | Complex Code           | Simple Code |
+# |------------------------|-------------|
+# | ARROW_UP+SHIFT         | ARROW_UP    |
+# | F1+APPLICATION         | F1          |
+# | KEYPAD_ENTER           | ENTER       |
+# | KEYPAD_ADD+APPLICATION | +           |
+#
+# Exits successfully when one or more characters were read.
+readkey::code() {
+    local __readkey__code__result __readkey__code__status
+
+    if [[ "${1-}" != [a-zA-Z_]* || "$1" == *[!a-zA-Z0-9_]* ]]; then
+        return 1
+    fi
+
+    # Nothing is read at the end of the input.
+    readkey::sequence __readkey__code__result || {
+        __readkey__code__status=$?
+        printf -v "$1" %s ""
+
+        return "$__readkey__code__status"
+    }
+
+    case $__readkey__code__result in
+        # Cursor keys
+        $'\x1b[A') __readkey__code__result=ARROW_UP ;;
+        $'\x1b[1;2A') __readkey__code__result=ARROW_UP${2:++SHIFT} ;;
+        $'\x1b[a') __readkey__code__result=ARROW_UP${2:++SHIFT} ;;
+        $'\x1bOa') __readkey__code__result=ARROW_UP${2:++CONTROL} ;;
+        $'\x1b[1;5A') __readkey__code__result=ARROW_UP${2:++CONTROL} ;;
+        $'\x1b[1;6A') __readkey__code__result=ARROW_UP${2:++CONTROL+SHIFT} ;;
+        $'\x1bOA') __readkey__code__result=ARROW_UP${2:++APPLICATION} ;;
+        $'\x1b\x1b[A') __readkey__code__result=ARROW_UP${2:++ALT} ;;
+
+        $'\x1b[B') __readkey__code__result=ARROW_DOWN ;;
+        $'\x1b[1;2B') __readkey__code__result=ARROW_DOWN${2:++SHIFT} ;;
+        $'\x1b[b') __readkey__code__result=ARROW_DOWN${2:++SHIFT} ;;
+        $'\x1bOb') __readkey__code__result=ARROW_DOWN${2:++CONTROL} ;;
+        $'\x1b[1;5B') __readkey__code__result=ARROW_DOWN${2:++CONTROL} ;;
+        $'\x1b[1;6B') __readkey__code__result=ARROW_DOWN${2:++CONTROL+SHIFT} ;;
+        $'\x1bOB') __readkey__code__result=ARROW_DOWN${2:++APPLICATION} ;;
+        $'\x1b\x1b[B') __readkey__code__result=ARROW_DOWN${2:++ALT} ;;
+
+        $'\x1b[C') __readkey__code__result=ARROW_RIGHT ;;
+        $'\x1b[1;2C') __readkey__code__result=ARROW_RIGHT${2:++SHIFT} ;;
+        $'\x1b[c') __readkey__code__result=ARROW_RIGHT${2:++SHIFT} ;;
+        $'\x1bOc') __readkey__code__result=ARROW_RIGHT${2:++CONTROL} ;;
+        $'\x1b[1;5C') __readkey__code__result=ARROW_RIGHT${2:++CONTROL} ;;
+        $'\x1b[1;6C') __readkey__code__result=ARROW_RIGHT${2:++CONTROL+SHIFT} ;;
+        $'\x1bOC') __readkey__code__result=ARROW_RIGHT${2:++APPLICATION} ;;
+        $'\x1b\x1b[C') __readkey__code__result=ARROW_RIGHT${2:++ALT} ;;
+
+        $'\x1b[D') __readkey__code__result=ARROW_LEFT ;;
+        $'\x1b[1;2D') __readkey__code__result=ARROW_LEFT${2:++SHIFT} ;;
+        $'\x1b[d') __readkey__code__result=ARROW_LEFT${2:++SHIFT} ;;
+        $'\x1bOd') __readkey__code__result=ARROW_LEFT${2:++CONTROL} ;;
+        $'\x1b[1;5D') __readkey__code__result=ARROW_LEFT${2:++CONTROL} ;;
+        $'\x1b[1;6D') __readkey__code__result=ARROW_LEFT${2:++CONTROL+SHIFT} ;;
+        $'\x1bOD') __readkey__code__result=ARROW_LEFT${2:++APPLICATION} ;;
+        $'\x1b\x1b[D') __readkey__code__result=ARROW_LEFT${2:++ALT} ;;
+
+        # Special keys
+        $'\x1b[Z') __readkey__code__result=TAB${2:++SHIFT} ;;
+
+        $'\x1b[1~') __readkey__code__result=HOME ;;
+        $'\x1b[H') __readkey__code__result=HOME ;;
+        $'\x1b[1;5H') __readkey__code__result=HOME${2:++CONTROL} ;;
+        $'\x1b[1;6H') __readkey__code__result=HOME${2:++CONTROL+SHIFT} ;;
+        $'\x1b[1;2H') __readkey__code__result=HOME${2:++SHIFT} ;;
+        $'\x1b[1;9H') __readkey__code__result=HOME${2:++ALT} ;;
+        $'\x1b[1$') __readkey__code__result=HOME${2:++SHIFT} ;;
+        $'\x1b[1^') __readkey__code__result=HOME${2:++CONTROL} ;;
+        $'\x1b[1@') __readkey__code__result=HOME${2:++CONTROL+SHIFT} ;;
+        $'\x1b\x1b[1~') __readkey__code__result=HOME${2:++ALT} ;;
+
+        $'\x1b[2~') __readkey__code__result=INSERT ;;
+        $'\x1b[2$') __readkey__code__result=INSERT${2:++SHIFT} ;;
+        $'\x1b[2^') __readkey__code__result=INSERT${2:++CONTROL} ;;
+        $'\x1b[2@') __readkey__code__result=INSERT${2:++CONTROL+SHIFT} ;;
+        $'\x1b\x1b[2~') __readkey__code__result=INSERT${2:++ALT} ;;
+
+        $'\x1b[3~') __readkey__code__result=DELETE ;;
+        $'\x1b[3$') __readkey__code__result=DELETE${2:++SHIFT} ;;
+        $'\x1b[3^') __readkey__code__result=DELETE${2:++CONTROL} ;;
+        $'\x1b[3@') __readkey__code__result=DELETE${2:++CONTROL+SHIFT} ;;
+        $'\x1b\x1b[3~') __readkey__code__result=DELETE${2:++ALT} ;;
+
+        $'\x1b[4~') __readkey__code__result=END ;;
+        $'\x1b[F') __readkey__code__result=END ;;
+        $'\x1b[U') __readkey__code__result=END ;;
+        $'\x1b[1;5F') __readkey__code__result=END${2:++CONTROL} ;;
+        $'\x1b[1;6F') __readkey__code__result=END${2:++CONTROL+SHIFT} ;;
+        $'\x1b[1;2F') __readkey__code__result=END${2:++SHIFT} ;;
+        $'\x1b[1;9F') __readkey__code__result=END${2:++ALT} ;;
+        $'\x1b[4$') __readkey__code__result=END${2:++SHIFT} ;;
+        $'\x1b[4^') __readkey__code__result=END${2:++CONTROL} ;;
+        $'\x1b[4@') __readkey__code__result=END${2:++CONTROL+SHIFT} ;;
+        $'\x1b\x1b[4~') __readkey__code__result=END${2:++ALT} ;;
+
+        $'\x1b[S') __readkey__code__result=PAGE_UP ;;
+        $'\x1b[5~') __readkey__code__result=PAGE_UP ;;
+        $'\x1b[5$') __readkey__code__result=PAGE_UP${2:++SHIFT} ;;
+        $'\x1b[5^') __readkey__code__result=PAGE_UP${2:++CONTROL} ;;
+        $'\x1b[5@') __readkey__code__result=PAGE_UP${2:++CONTROL+SHIFT} ;;
+        $'\x1b\x1b[5~') __readkey__code__result=PAGE_UP${2:++ALT} ;;
+        
+        $'\x1b[T') __readkey__code__result=PAGE_DOWN ;;
+        $'\x1b[6~') __readkey__code__result=PAGE_DOWN ;;
+        $'\x1b[6$') __readkey__code__result=PAGE_DOWN${2:++SHIFT} ;;
+        $'\x1b[6^') __readkey__code__result=PAGE_DOWN${2:++CONTROL} ;;
+        $'\x1b[6@') __readkey__code__result=PAGE_DOWN${2:++CONTROL+SHIFT} ;;
+        $'\x1b\x1b[6~') __readkey__code__result=PAGE_DOWN${2:++ALT} ;;
+
+        # Function keys - Note: Shift-F1 through F10 sends F11-F20.
+        $'\x1b[11~') __readkey__code__result=F1 ;;
+        $'\x1b[11^') __readkey__code__result=F1${2:++CONTROL} ;;
+        $'\x1b[11;2~') __readkey__code__result=F1${2:++SHIFT} ;;
+    
+        $'\x1b[12~') __readkey__code__result=F2 ;;
+        $'\x1b[12^') __readkey__code__result=F2${2:++CONTROL} ;;
+        $'\x1b[12;2~') __readkey__code__result=F2${2:++SHIFT} ;;
+    
+        $'\x1b[13~') __readkey__code__result=F3 ;;
+        $'\x1b[13^') __readkey__code__result=F3${2:++CONTROL} ;;
+        $'\x1b[13;2~') __readkey__code__result=F3${2:++SHIFT} ;;
+    
+        $'\x1b[14~') __readkey__code__result=F4 ;;
+        $'\x1b[14^') __readkey__code__result=F4${2:++CONTROL} ;;
+        $'\x1b[14;2~') __readkey__code__result=F4${2:++SHIFT} ;;
+    
+        $'\x1b[15~') __readkey__code__result=F5 ;;
+        $'\x1b[15^') __readkey__code__result=F5${2:++CONTROL} ;;
+        $'\x1b[15;2~') __readkey__code__result=F5${2:++SHIFT} ;;
+    
+        $'\x1b[17~') __readkey__code__result=F6 ;;
+        $'\x1b[17^') __readkey__code__result=F6${2:++CONTROL} ;;
+        $'\x1b[17;2~') __readkey__code__result=F6${2:++SHIFT} ;;
+    
+        $'\x1b[18~') __readkey__code__result=F7 ;;
+        $'\x1b[18^') __readkey__code__result=F7${2:++CONTROL} ;;
+        $'\x1b[18;2~') __readkey__code__result=F7${2:++SHIFT} ;;
+    
+        $'\x1b[19~') __readkey__code__result=F8 ;;
+        $'\x1b[19^') __readkey__code__result=F8${2:++CONTROL} ;;
+        $'\x1b[19;2~') __readkey__code__result=F8${2:++SHIFT} ;;
+    
+        $'\x1b[20~') __readkey__code__result=F9 ;;
+        $'\x1b[20^') __readkey__code__result=F9${2:++CONTROL} ;;
+        $'\x1b[20;2~') __readkey__code__result=F9${2:++SHIFT} ;;
+    
+        $'\x1b[21~') __readkey__code__result=F10 ;;
+        $'\x1b[21^') __readkey__code__result=F10${2:++CONTROL} ;;
+        $'\x1b[21;2~') __readkey__code__result=F10${2:++SHIFT} ;;
+    
+        $'\x1b[23~') __readkey__code__result=F11 ;;
+        $'\x1b[23$') __readkey__code__result=F11${2:++SHIFT} ;;
+        $'\x1b[23;2~') __readkey__code__result=F11${2:++SHIFT} ;;
+        $'\x1b[23^') __readkey__code__result=F11${2:++CONTROL} ;;
+        $'\x1b[23@') __readkey__code__result=F11${2:++CONTROL+SHIFT} ;;
+    
+        $'\x1b[24~') __readkey__code__result=F12 ;;
+        $'\x1b[24$') __readkey__code__result=F12${2:++SHIFT} ;;
+        $'\x1b[24;2~') __readkey__code__result=F12${2:++SHIFT} ;;
+        $'\x1b[24^') __readkey__code__result=F12${2:++CONTROL} ;;
+        $'\x1b[24@') __readkey__code__result=F12${2:++CONTROL+SHIFT} ;;
+    
+        $'\x1b[25~') __readkey__code__result=F13 ;;
+        $'\x1b[25$') __readkey__code__result=F13${2:++SHIFT} ;;
+        $'\x1b[25;2~') __readkey__code__result=F13${2:++SHIFT} ;;
+        $'\x1b[25^') __readkey__code__result=F13${2:++CONTROL} ;;
+        $'\x1b[25@') __readkey__code__result=F13${2:++CONTROL+SHIFT} ;;
+    
+        $'\x1b[26~') __readkey__code__result=F14 ;;
+        $'\x1b[26$') __readkey__code__result=F14${2:++SHIFT} ;;
+        $'\x1b[26;2~') __readkey__code__result=F14${2:++SHIFT} ;;
+        $'\x1b[26^') __readkey__code__result=F14${2:++CONTROL} ;;
+        $'\x1b[26@') __readkey__code__result=F14${2:++CONTROL+SHIFT} ;;
+
+        $'\x1b[28~') __readkey__code__result=F15 ;;
+        $'\x1b[28$') __readkey__code__result=F15${2:++SHIFT} ;;
+        $'\x1b[28;2~') __readkey__code__result=F15${2:++SHIFT} ;;
+        $'\x1b[28^') __readkey__code__result=F15${2:++CONTROL} ;;
+        $'\x1b[28@') __readkey__code__result=F15${2:++CONTROL+SHIFT} ;;
+
+        $'\x1b[29~') __readkey__code__result=F16 ;;
+        $'\x1b[29$') __readkey__code__result=F16${2:++SHIFT} ;;
+        $'\x1b[29;2~') __readkey__code__result=F16${2:++SHIFT} ;;
+        $'\x1b[29^') __readkey__code__result=F16${2:++CONTROL} ;;
+        $'\x1b[29@') __readkey__code__result=F16${2:++CONTROL+SHIFT} ;;
+
+        $'\x1b[31~') __readkey__code__result=F17 ;;
+        $'\x1b[31$') __readkey__code__result=F17${2:++SHIFT} ;;
+        $'\x1b[31;2~') __readkey__code__result=F17${2:++SHIFT} ;;
+        $'\x1b[31^') __readkey__code__result=F17${2:++CONTROL} ;;
+        $'\x1b[31@') __readkey__code__result=F17${2:++CONTROL+SHIFT} ;;
+
+        $'\x1b[32~') __readkey__code__result=F18 ;;
+        $'\x1b[32$') __readkey__code__result=F18${2:++SHIFT} ;;
+        $'\x1b[32;2~') __readkey__code__result=F18${2:++SHIFT} ;;
+        $'\x1b[32^') __readkey__code__result=F18${2:++CONTROL} ;;
+        $'\x1b[32@') __readkey__code__result=F18${2:++CONTROL+SHIFT} ;;
+
+        $'\x1b[33~') __readkey__code__result=F19 ;;
+        $'\x1b[33$') __readkey__code__result=F19${2:++SHIFT} ;;
+        $'\x1b[33;2~') __readkey__code__result=F19${2:++SHIFT} ;;
+        $'\x1b[33^') __readkey__code__result=F19${2:++CONTROL} ;;
+        $'\x1b[33@') __readkey__code__result=F19${2:++CONTROL+SHIFT} ;;
+
+        $'\x1b[34~') __readkey__code__result=F20 ;;
+        $'\x1b[34$') __readkey__code__result=F20${2:++SHIFT} ;;
+        $'\x1b[34;2~') __readkey__code__result=F20${2:++SHIFT} ;;
+        $'\x1b[34^') __readkey__code__result=F20${2:++CONTROL} ;;
+        $'\x1b[34@') __readkey__code__result=F20${2:++CONTROL+SHIFT} ;;
+
+        # Keypad
+        $'\x1bOM') __readkey__code__result=${2:+KEYPAD_}ENTER${2:++APPLICATION} ;;
+        $'\x1bOP') __readkey__code__result=${2:+KEYPAD_}F1 ;;
+        $'\x1b[1;2P') __readkey__code__result=${2:+KEYPAD_}F1${2:++SHIFT} ;;
+        $'\x1bOQ') __readkey__code__result=${2:+KEYPAD_}F2 ;;
+        $'\x1b[1;2Q') __readkey__code__result=${2:+KEYPAD_}F2${2:++SHIFT} ;;
+        $'\x1bOR') __readkey__code__result=${2:+KEYPAD_}F3 ;;
+        $'\x1b[1;2R') __readkey__code__result=${2:+KEYPAD_}F3${2:++SHIFT} ;;
+        $'\x1bOS') __readkey__code__result=${2:+KEYPAD_}F4 ;;
+        $'\x1b[1;2S') __readkey__code__result=${2:+KEYPAD_}F4${2:++SHIFT} ;;
+        $'\x1bOj') if [[ -z "${2-}" ]]; then __readkey__code__result='*'; else __readkey__code__result=KEYPAD_MULTIPLY+APPLICATION; fi ;;
+        $'\x1bOk') if [[ -z "${2-}" ]]; then __readkey__code__result=+; else __readkey__code__result=KEYPAD_ADD+APPLICATION; fi ;;
+        $'\x1bOl') if [[ -z "${2-}" ]]; then __readkey__code__result=,; else __readkey__code__result=KEYPAD_COMMA+APPLICATION; fi ;;
+        $'\x1bOm') if [[ -z "${2-}" ]]; then __readkey__code__result=-; else __readkey__code__result=KEYPAD_SUBTRACT+APPLICATION; fi ;;
+        $'\x1bOn') if [[ -z "${2-}" ]]; then __readkey__code__result=.; else __readkey__code__result=KEYPAD_DECIMAL+APPLICATION; fi ;;
+        $'\x1bOo') if [[ -z "${2-}" ]]; then __readkey__code__result=/; else __readkey__code__result=KEYPAD_DIVIDE+APPLICATION; fi ;;
+        $'\x1bOp') __readkey__code__result=${2:+KEYPAD_}0${2:++APPLICATION} ;;
+        $'\x1bOq') __readkey__code__result=${2:+KEYPAD_}1${2:++APPLICATION} ;;
+        $'\x1bOr') __readkey__code__result=${2:+KEYPAD_}2${2:++APPLICATION} ;;
+        $'\x1bOs') __readkey__code__result=${2:+KEYPAD_}3${2:++APPLICATION} ;;
+        $'\x1bOt') __readkey__code__result=${2:+KEYPAD_}4${2:++APPLICATION} ;;
+        $'\x1bOu') __readkey__code__result=${2:+KEYPAD_}5${2:++APPLICATION} ;;
+        $'\x1bOv') __readkey__code__result=${2:+KEYPAD_}6${2:++APPLICATION} ;;
+        $'\x1bOw') __readkey__code__result=${2:+KEYPAD_}7${2:++APPLICATION} ;;
+        $'\x1bOx') __readkey__code__result=${2:+KEYPAD_}8${2:++APPLICATION} ;;
+        $'\x1bOy') __readkey__code__result=${2:+KEYPAD_}9${2:++APPLICATION} ;;
+
+        $'\x1b[7~') __readkey__code__result=${2:+KEYPAD_}HOME ;;
+        $'\x1b[7$') __readkey__code__result=${2:+KEYPAD_}HOME${2:++SHIFT} ;;
+        $'\x1b[7^') __readkey__code__result=${2:+KEYPAD_}HOME${2:++CONTROL} ;;
+        $'\x1b[7@') __readkey__code__result=${2:+KEYPAD_}HOME${2:++CONTROL+SHIFT} ;;
+
+        $'\x1b[8~') __readkey__code__result=${2:+KEYPAD_}END ;;
+        $'\x1b[8$') __readkey__code__result=${2:+KEYPAD_}END${2:++SHIFT} ;;
+        $'\x1b[8^') __readkey__code__result=${2:+KEYPAD_}END${2:++CONTROL} ;;
+        $'\x1b[8@') __readkey__code__result=${2:+KEYPAD_}END${2:++CONTROL+SHIFT} ;;
+
+        # Any other escape sequence: an escape followed by one or more
+        # characters. A lone escape is handled below.
+        $'\x1b'?*) __readkey__code__result="UNKNOWN-ESCAPE-SEQUENCE:$__readkey__code__result" ;;
+
+        $'\x1b') __readkey__code__result=ESCAPE ;;
+        $'\x08') __readkey__code__result=BACKSPACE ;; # Or H+CONTROL
+        $'\x09') __readkey__code__result=TAB ;; # Or TAB+CONTROL, I+CONTROL
+        $'\x0a') __readkey__code__result=ENTER ;; # Or J+CONTROL
+        $'\x0d') __readkey__code__result=ENTER ;; # Or M+CONTROL
+        $'\x7f') __readkey__code__result=BACKSPACE${2:++SHIFT} ;; # Or BACKSPACE+CONTROL
+    esac
+
+    printf -v "$1" %s "$__readkey__code__result"
+}
+
+# --- bpm bundle: maze (no version), src/libmaze ---
+# shellcheck shell=bash
+# Maze game functions. The maze command (src/maze) and the benchmarks
+# (src/speed-test) load this file with "bpm::include maze".
+#
+# Maze board array members
+# [0] Width of board, in cells.
+# [1] Height of board, in cells.
+# [2] Board data, stored as a large string.
+# [3] Starting X
+# [4] Starting Y
+# [5] Ending X
+# [6] Ending Y
+
+# Position array
+# [0] X position, in cells
+# [1] Y position, in cells
+# [2] Direction facing (0=North, 1=East, 2=South, 3=West
+
+# Disable warning about escaping a single quote
+# shellcheck disable=SC1003
+
+# Pick a spot in the maze near the edge as a start.
+# Dig tunnels all over.
+#
+# $1 - Destination variable name for the board array.
+# $2 - Board X (width in cells)
+# $3 - Board Y (height in cells)
+# $4 - Board data
+maze::carvePaths() {
+    local board boardX boardY center coords coordX coordY delta lastX lastY leftToCheck minX minY rowSize startX startY validPaths
+
+    boardX=$2
+    boardY=$3
+    board=$4
+
+    rowSize=$((boardX * 2 + 1))
+
+    case "$((RANDOM % 4))" in
+        0)
+            startX=$((RANDOM % boardX))
+            startY=0
+            ;;
+
+        1)
+            startX=$((boardX - 1))
+            startY=$((RANDOM % boardY))
+            ;;
+
+        2)
+            startX=$((RANDOM % boardX))
+            startY=$((boardY - 1))
+            ;;
+
+        3)
+            startX=0
+            startY=$((RANDOM % boardY))
+            ;;
+    esac
+
+    leftToCheck=("$startX,$startY")
+    minX=$((boardX - 1))
+    minY=$((boardY - 1))
+
+    while [[ "${#leftToCheck[@]}" -gt 0 ]]; do
+        random=$((RANDOM % ${#leftToCheck[@]}))
+        coords=${leftToCheck[random]}
+        coordX=${coords%,*}
+        coordY=${coords#*,}
+        leftToCheck=("${leftToCheck[@]:0:random}" "${leftToCheck[@]:random + 1}")
+        validPaths=()
+        center=$((coordY * rowSize * 2 + rowSize + coordX * 2 + 1))
+
+        if [[ $coordX != 0 ]] && maze::isValidPath "$center" "$rowSize" "-1" "$board"; then
+            validPaths[${#validPaths[@]}]="-1,0"
+        fi
+
+        if [[ $coordX != "$minX" ]] && maze::isValidPath "$center" "$rowSize" "1" "$board"; then
+            validPaths[${#validPaths[@]}]="1,0"
+        fi
+
+        if [[ $coordY != 0 ]] && maze::isValidPath "$center" "$rowSize" "-$rowSize" "$board"; then
+            validPaths[${#validPaths[@]}]="0,-1"
+        fi
+
+        if [[ $coordY != "$minY" ]] && maze::isValidPath "$center" "$rowSize" "$rowSize" "$board"; then
+            validPaths[${#validPaths[@]}]="0,1"
+        fi
+
+        if [[ "${#validPaths[@]}" != 0 ]]; then
+            if [[ "${#validPaths[@]}" != 1 ]]; then
+                # If there's other options, put this back in the list for later processing
+                leftToCheck[${#leftToCheck[@]}]=$coords
+            fi
+
+            random=$((RANDOM % ${#validPaths[@]}))
+            delta=${validPaths[random]}
+            center=$((center + ${delta#*,} * rowSize + ${delta%,*}))
+            board=${board:0:center}' '${board:center + 1}
+            lastX=$((coordX + ${delta%,*}))
+            lastY=$((coordY + ${delta#*,}))
+            leftToCheck[${#leftToCheck[@]}]=$lastX,$lastY
+        fi
+    done
+
+    local "$1" && assign::array "$1" "$boardX" "$boardY" "$board" "$startX" "$startY" "$lastX" "$lastY"
+}
+
+
+# See if the player made their way to the exit.
+#
+# $1 - Exit coords "X,Y" in cells
+# $2 - Number of moves.
+# $3-$5 - Player data (x, y, direction)
+#
+# Returns true if the user found the exit.
+maze::checkForExit() {
+    if [[ "$3,$4" == "$1" ]]; then
+        echo ""
+        echo "Congratulations! You found your way out in $2 moves."
+
+        return 0
+    fi
+
+    return 1
+}
+
+
+# Copy an area from the board to the map
+#
+# $1 - Destination variable
+# $2 - Position X
+# $3 - Position Y
+# $4 - Map data
+# $5 - Board X
+# $6 - Board data
+maze::copyMap() {
+    local map index rowSize
+
+    map=$4
+    rowSize=$((1 + $5 * 2))
+
+    # Start with top left corner diagonally adjacent to the player
+    index=$(($3 * rowSize * 2 + $2 * 2))
+    map="${map:0:index}${6:index:3}${map:index + 3}"
+    index=$((index + rowSize))
+    map="${map:0:index}${6:index:3}${map:index + 3}"
+    index=$((index + rowSize))
+    map="${map:0:index}${6:index:3}${map:index + 3}"
+
+    local "$1" && assign::value "$1" "$map"
+}
+
+
+# Determines if it is acceptable to make a path connecting two cells.
+#
+# $1 - Index in the board data for the cell where we start
+# $2 - The computed size of one row
+# $3 - The amount of change in X
+# $4 - The amount of change in Y
+# $5 - Board data
+#
+# Returns true (0) when these two cells can be connected. Any other value
+# indicates they should not be connected.
+maze::isValidPath() {
+    local centerIndex delta index rowSize
+
+    centerIndex=$1
+    rowSize=$2
+    delta=$3
+    board=$4
+    shift 4
+
+    # Move to the wall
+    index=$((centerIndex + delta))
+
+    if [[ "${board:index:1}" == " " ]]; then
+        # Already a path in this direction
+        return 1
+    fi
+
+    # Move to the middle of the tile we want to check
+    index=$((index + delta))
+
+    if [[ "${board:index - 1:1}${board:index + 1:1}${board:index - rowSize:1}${board:index + rowSize:1}" == *" "* ]]; then
+        # Adjacent cell is already connected
+        return 1
+    fi
+
+    return 0
+}
+
+
+# Look around from a specific cell.
+#
+# $1 - Destination variable name to get a string.
+# $2 - Position X in cells.
+# $3 - Postiion Y in cells.
+# $4 - Direction to look (0=north, 1=east, 2=south, 3=west)
+# $5 - Board width in cells.
+# $6 - Board data.
+#
+# Provides a string with three characters - left wall, forward wall, right
+# wall. Walls are replaced with X.
+maze::lookAround() {
+    local board e index n rowSize s view w x y
+
+    x=$2
+    y=$3
+    rowSize=$((1 + $5 * 2))
+    board=$6
+    index=$((rowSize + y * rowSize * 2 + x * 2 + 1))
+    n=${board:index - rowSize:1}
+    s=${board:index + rowSize:1}
+    w=${board:index - 1:1}
+    e=${board:index + 1:1}
+
+    case "$4" in
+        0)
+            view="$w$n$e"
+            ;;
+
+        1)
+            view="$n$e$s"
+            ;;
+
+        2)
+            view="$e$s$w"
+            ;;
+
+        3)
+            view="$s$w$n"
+            ;;
+    esac
+
+    view=${view//|/X}
+    view=${view//-/X}
+
+    local "$1" && assign::value "$1" "$view"
+}
+
+
+# Determine what's on the left and right sides of the view and if we end at the
+# exit.
+#
+# $1 - Destination variable for the left and right walls, "end is exit" flag,
+#      and the map.
+# $2 - The map that we are building from board data.
+# $3-$5 - The positional data.
+# $6-$@ - The board data.
+#
+# The left and right walls have the nearest wall as the first character and as
+# you look farther, that increases the index of the letter in the string.
+maze::lookDownCorridor() {
+    local deltaX deltaY endAtExit left posX posY right view
+
+    case "$5" in
+        0)
+            deltaX=0
+            deltaY=-1
+            ;;
+
+        1)
+            deltaX=1
+            deltaY=0
+            ;;
+
+        2)
+            deltaX=0
+            deltaY=1
+            ;;
+
+        3)
+            deltaX=-1
+            deltaY=0
+            ;;
+    esac
+
+    left=""
+    right=""
+    view="? ?"
+    posX="$3"
+    posY="$4"
+    endAtExit=false
+    map="$2"
+
+    while [[ "${view:1:1}" == " " ]] && [[ "${#left}" -lt 5 ]]; do
+        if [[ "$posX" == "${11}" ]] && [[ "$posY" == "${12}" ]]; then
+            endAtExit=true
+        fi
+
+        maze::lookAround view "$posX" "$posY" "$5" "$6" "$8"
+        maze::copyMap map "$posX" "$posY" "$map" "$6" "$8"
+        left+=${view:0:1}
+        right+=${view:2}
+        posX=$((posX + deltaX))
+        posY=$((posY + deltaY))
+    done
+
+    local "$1" && assign::array "$1" "$left" "$right" "$endAtExit" "$map"
+}
+
+
+# Creates a maze board array structure. Does not connect cells.
+#
+# $1 - Destination variable name for the board array
+# $2 - Width of board in cells
+# $3 - Height of board in cells
+maze::makeMazeBoard() {
+    local board cells divider rowsLeft x y
+
+    x=$2
+    y=$3
+    rowsLeft=$3
+
+    maze::makeMazeLine divider "$x" "+" "-+"
+    maze::makeMazeLine cells "$x" "|" " |"
+    board="$divider"
+
+    while [[ $rowsLeft -gt 0 ]]; do
+        rowsLeft=$((rowsLeft - 1))
+        board+="$cells$divider"
+    done
+
+    local "$1" && assign::array "$1" "$x" "$y" "$board"
+}
+
+
+# Creates a single line of a maze board.
+#
+# $1 - Destination variable name.
+# $2 - Length of line in cells.
+# $3 - Starting string for the line.
+# $4 - String to append for each cell.
+maze::makeMazeLine() {
+    local len line
+
+    len=$2
+    line=$3
+
+    while [[ $len -gt 0 ]]; do
+        len=$((len - 1))
+        line+=$4
+    done
+
+    local "$1" && assign::value "$1" "$line"
+}
+
+
+# Creates a maze board array, complete with tunnels, the start point and end
+# point.
+#
+# $1 - Destination variable name for the board data.
+# $2 - Width of board in cells.
+# $3 - Height of board in cells.
+maze::makeMaze() {
+    local boardData
+    # local result startPos
+
+    # Width and height in the number of cells
+    maze::makeMazeBoard boardData "$2" "$3"
+
+    # Make corridors
+    maze::carvePaths boardData "${boardData[@]}"
+
+    local "$1" && assign::array "$1" "${boardData[@]}"
+}
+
+
+# Attempt to move the player in the indicated direction.
+#
+# $1 - Destination variable name for the position data.
+# $2 - Move direction, either 1 or -1
+# $3-$5 - Position data
+# $6-$@ - Board data
+maze::move() {
+    local board boardX index moveX moveY playerDir playerX playerY rowSize stepDir target
+
+    target=$1
+    stepDir=$2
+    playerX=$3
+    playerY=$4
+    playerDir=$5
+    boardX=$6
+    board=$8
+    rowSize=$((boardX * 2 + 1))
+    index=$((rowSize + playerY * rowSize * 2 + playerX * 2 + 1))
+
+    case "$playerDir" in
+        0)
+            moveX=0
+            moveY=$((- stepDir))
+            ;;
+
+        1)
+            moveX=$stepDir
+            moveY=0
+            ;;
+
+        2)
+            moveX=0
+            moveY=$stepDir
+            ;;
+
+        3)
+            moveX=$((- stepDir))
+            moveY=0
+            ;;
+    esac
+
+    if [[ "${board:index + rowSize * moveY + moveX:1}" != " " ]]; then
+        return 1
+    fi
+
+    playerX=$((playerX + moveX))
+    playerY=$((playerY + moveY))
+
+    local "$target" && assign::array "$target" "$playerX" "$playerY" "$playerDir"
+    return 0
+}
+
+
+# Reads a key from the keyboard and maps it to a code.
+#
+# $1 - Destination variable name for the code.
+maze::readKey() {
+    local code key
+
+    readkey::code key
+
+    case "$key" in
+        # Arrow, vi, vi+shift, wasd, wasd+shift, numberPad
+        ARROW_UP|k|K|w|W|8)
+            code=FORWARD
+            ;;
+
+        ARROW_LEFT|h|H|a|A|4)
+            code=LEFT
+            ;;
+
+        ARROW_RIGHT|l|L|d|D|6)
+            code=RIGHT
+            ;;
+
+        ARROW_DOWN|j|J|s|S|5|2)
+            code=BACK
+            ;;
+
+        "?")
+            code=HELP
+            ;;
+
+        ESCAPE|q|Q|x|X|$'\x18')
+            code=EXIT
+            ;;
+
+        m|M)
+            code=MAP
+            ;;
+
+        *)
+            code=UNKNOWN
+            ;;
+    esac
+
+    local "$1" && assign::value "$1" "$code"
+}
+
+
+# Sets the initial position for the player
+#
+# $1 - Destination variable name for the position data array.
+# $2-$@ - The board information
+maze::setInitialPosition() {
+    local board boardX boardY dir directions index offset offsetList random rowSize spot startX startY
+
+    boardX=$2
+    boardY=$3
+    board=$4
+    startX=$5
+    startY=$6
+    rowSize=$((1 + boardX * 2))
+    index=$((rowSize + startY * 2 * rowSize + 1 + startX * 2))
+    directions=0123
+
+    while true; do
+        random=$((RANDOM % ${#directions}))
+        dir=${directions:random:1}
+        offsetList=("-$rowSize" 1 "$rowSize" -1)
+        offset=${offsetList[dir]}
+        spot=${board:index + offset:1}
+
+        if [[ "$spot" == " " ]]; then
+            local "$1" && assign::array "$1" "$startX" "$startY" "$dir"
+            return
+        fi
+
+        directions="${directions:0:random}${directions:random + 1}"
+    done
+}
+
+
+# Display a maze board.
+#
+# $1-$3 - The position array
+# $4 - Board width
+# $5 - Board data
+maze::showBoardData() {
+    local board line lines marker rowSize x y
+
+    x=$4
+    board=$5
+    rowSize=$((2 * x + 1))
+    lines=()
+
+    while [[ -n "$board" ]]; do
+        lines[${#lines[@]}]=${board:0:rowSize}
+        board=${board:rowSize}
+    done
+
+    # Position array
+    marker="^>v<"
+    marker=${marker:$3:1}
+    y=$((1 + $2 * 2))
+    lines[y]="${lines[y]:0:1 + $1 * 2}$(ansi::bgBlue)$(ansi::yellow)$(ansi::bold)$marker$(ansi::resetColor)${lines[y]:2 + $1 * 2}"
+
+    for line in "${lines[@]}"; do
+        echo "$line"
+    done
+}
+
+
+# Display the in-maze view
+#
+# $1 - Destination variable for updated map.
+# $2 - Map data.
+# $3-$5 - The positional data
+# $6-$@ - The board data
+maze::showCorridor() {
+    local corridor corridorInfo target
+
+    target=$1
+    shift
+    maze::lookDownCorridor corridorInfo "$@"
+    maze::viewCorridor corridor "${corridorInfo[@]}"
+
+    for line in "${corridor[@]}"; do
+        echo "$line"
+    done
+
+    local "$target" && assign::value "$target" "${corridorInfo[3]}"
+}
+
+
+# Turns the character 90 degrees
+#
+# $1 - Destination variable for the new position
+# $2 - Turn direction, -1 is left and 1 is right
+# $3-$@ - Position array elements
+maze::turn() {
+    local dir
+
+    dir=$(($5 + $2))
+
+    case "$dir" in
+        -1)
+            dir=3
+            ;;
+        4)
+            dir=0
+            ;;
+    esac
+
+    local "$1" && assign::array "$1" "$3" "$4" "$dir"
+}
+
+
+# Build the 3D view.
+#
+# $1 - Destination variable for the corridor array of strings
+# $2 - Walls on left side until center is blocked
+# $3 - Walls on right side until center is blocked
+# $4 - true if we end at the exit, false otherwise
+maze::viewCorridor() {
+    local a b c d e f g h i j l1 l2 l3 l4 l5 reset
+
+    l1="$(ansi::bold)$(ansi::color 255)$(ansi::bgColor 232)"
+    l2="$(ansi::bold)$(ansi::color 250)"
+    l3="$(ansi::color 245)"
+    l4="$(ansi::color 240)"
+    l5="$(ansi::color 235)"
+    reset="$(ansi::resetColor)"
+
+    a=$l1
+    b=$l1
+    c=$l1
+    d=$l1
+    e=$l1
+    f=$l1
+    g=$l1
+    h=$l1
+    i=$l1
+    j=$l1
+
+    case "${2:0:1}" in
+        " ")
+            a+='_'
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+='_'
+            j+=' '
+            ;;
+
+        "X")
+            a+='\'
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+=' '
+            j+='/'
+            ;;
+    esac
+
+    case "${2:0:2}" in
+        "XX")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X "|" X"|"  ")
+            a+=' '
+            b+='|'
+            c+='|'
+            d+='|'
+            e+='|'
+            f+='|'
+            g+='|'
+            h+='|'
+            i+='|'
+            j+=' '
+            ;;
+
+        "X")
+            a+=' _______________'
+            b+='|               '
+            c+='|               '
+            d+='|               '
+            e+='|               '
+            f+='|               '
+            g+='|               '
+            h+='|               '
+            i+='|_______________'
+            j+='                '
+            ;;
+
+        " ")
+            a+='________________'
+            b+='                '
+            c+='                '
+            d+='                '
+            e+='                '
+            f+='                '
+            g+='                '
+            h+='                '
+            i+='________________'
+            j+='                '
+            ;;
+    esac
+
+    a+=$l2
+    b+=$l2
+    c+=$l2
+    d+=$l2
+    e+=$l2
+    f+=$l2
+    g+=$l2
+    h+=$l2
+    i+=$l2
+    j+=$l2
+
+    case "${2:1:1}" in
+        " ")
+            a+=' '
+            b+='_'
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+='_'
+            i+=' '
+            j+=' '
+            ;;
+
+        "X")
+            a+=' '
+            b+='\'
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+='/'
+            j+=' '
+            ;;
+    esac
+
+    case "${2:1:2}" in
+        "XX")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X "|" X"|"  ")
+            a+=' '
+            b+=' '
+            c+='|'
+            d+='|'
+            e+='|'
+            f+='|'
+            g+='|'
+            h+='|'
+            i+=' '
+            j+=' '
+            ;;
+
+        "X")
+            if [[ "$4" == true ]]; then
+                a+='    |---|   '
+                b+=' ___|   |___'
+                c+='|   |---|   '
+                d+='|   |   |   '
+                e+='|   |---|   '
+                f+='|   |   |   '
+                g+='|   |---|   '
+                h+='|___|   |___'
+                i+='    |---|   '
+                j+='            '
+            else
+                a+='            '
+                b+=' ___________'
+                c+='|           '
+                d+='|           '
+                e+='|           '
+                f+='|           '
+                g+='|           '
+                h+='|___________'
+                i+='            '
+                j+='            '
+            fi
+            ;;
+
+        " ")
+            a+='            '
+            b+='____________'
+            c+='            '
+            d+='            '
+            e+='            '
+            f+='            '
+            g+='            '
+            h+='____________'
+            i+='            '
+            j+='            '
+            ;;
+    esac
+
+    a+=$l3
+    b+=$l3
+    c+=$l3
+    d+=$l3
+    e+=$l3
+    f+=$l3
+    g+=$l3
+    h+=$l3
+    i+=$l3
+    j+=$l3
+
+    case "${2:2:1}" in
+        " ")
+            a+=' '
+            b+=' '
+            c+='_'
+            d+=' '
+            e+=' '
+            f+=' '
+            g+='_'
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X")
+            a+=' '
+            b+=' '
+            c+='\'
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+='/'
+            i+=' '
+            j+=' '
+            ;;
+    esac
+
+    case "${2:2:2}" in
+        "XX")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X "|" X"|"  ")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+='|'
+            e+='|'
+            f+='|'
+            g+='|'
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X")
+            if [[ "$4" == true ]]; then
+                a+='        '
+                b+='        '
+                c+=' __|-|__'
+                d+='|  |-|  '
+                e+='|  |-|  '
+                f+='|  |-|  '
+                g+='|__|-|__'
+                h+='        '
+                i+='        '
+                j+='        '
+            else
+                a+='        '
+                b+='        '
+                c+=' _______'
+                d+='|       '
+                e+='|       '
+                f+='|       '
+                g+='|_______'
+                h+='        '
+                i+='        '
+                j+='        '
+            fi
+            ;;
+
+        " ")
+            a+='        '
+            b+='        '
+            c+='________'
+            d+='        '
+            e+='        '
+            f+='        '
+            g+='________'
+            h+='        '
+            i+='        '
+            j+='        '
+            ;;
+    esac
+
+    a+=$l4
+    b+=$l4
+    c+=$l4
+    d+=$l4
+    e+=$l4
+    f+=$l4
+    g+=$l4
+    h+=$l4
+    i+=$l4
+    j+=$l4
+
+    case "${2:3:1}" in
+        " ")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+='_'
+            e+=' '
+            f+='_'
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+='\'
+            e+=' '
+            f+=' '
+            g+='/'
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+    esac
+
+    case "${2:3:2}" in
+        " X"|"  ")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+=' '
+            e+='|'
+            f+='|'
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "XX"|"X ")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X")
+            if [[ "$4" == true ]]; then
+                a+='    '
+                b+='    '
+                c+='    '
+                d+=' _#_'
+                e+='| # '
+                f+='|_#_'
+                g+='    '
+                h+='    '
+                i+='    '
+                j+='    '
+            else
+                a+='    '
+                b+='    '
+                c+='    '
+                d+=' ___'
+                e+='|   '
+                f+='|___'
+                g+='    '
+                h+='    '
+                i+='    '
+                j+='    '
+            fi
+            ;;
+
+        " ")
+            a+='    '
+            b+='    '
+            c+='    '
+            d+='____'
+            e+='    '
+            f+='____'
+            g+='    '
+            h+='    '
+            i+='    '
+            j+='    '
+            ;;
+    esac
+
+    a+=$l5
+    b+=$l5
+    c+=$l5
+    d+=$l5
+    e+=$l5
+    f+=$l5
+    g+=$l5
+    h+=$l5
+    i+=$l5
+    j+=$l5
+
+    case "${2:4:1}" in
+        "X"|" ")
+            if [[ "$4" == true ]]; then
+                a+='  '
+                b+='  '
+                c+='  '
+                d+='  '
+                e+='\+'
+                f+='/+'
+                g+='  '
+                h+='  '
+                i+='  '
+                j+='  '
+            else
+                a+='  '
+                b+='  '
+                c+='  '
+                d+='  '
+                e+='\ '
+                f+='/ '
+                g+='  '
+                h+='  '
+                i+='  '
+                j+='  '
+            fi
+            ;;
+    esac
+
+    case "${3:4:1}" in
+        " "|"X")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+=' '
+            e+='/'
+            f+='\'
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+    esac
+
+    a+=$l4
+    b+=$l4
+    c+=$l4
+    d+=$l4
+    e+=$l4
+    f+=$l4
+    g+=$l4
+    h+=$l4
+    i+=$l4
+    j+=$l4
+
+    case "${3:3:2}" in
+        "XX"|"X ")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        " X"|"  "|"X")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+=' '
+            e+='|'
+            f+='|'
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        " ")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+='_'
+            e+=' '
+            f+='_'
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+    esac
+
+    case "${3:3:1}" in
+        " ")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+='_'
+            e+=' '
+            f+='_'
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+='/'
+            e+=' '
+            f+=' '
+            g+='\'
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+    esac
+
+    a+=$l3
+    b+=$l3
+    c+=$l3
+    d+=$l3
+    e+=$l3
+    f+=$l3
+    g+=$l3
+    h+=$l3
+    i+=$l3
+    j+=$l3
+
+    case "${3:2:2}" in
+        "XX")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X "|" X"|"  "|"X")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+='|'
+            e+='|'
+            f+='|'
+            g+='|'
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        " ")
+            a+=' '
+            b+=' '
+            c+='_'
+            d+=' '
+            e+=' '
+            f+=' '
+            g+='_'
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+    esac
+
+    case "${3:2:1}" in
+        " ")
+            a+=' '
+            b+=' '
+            c+='_'
+            d+=' '
+            e+=' '
+            f+=' '
+            g+='_'
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X")
+            a+=' '
+            b+=' '
+            c+='/'
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+='\'
+            i+=' '
+            j+=' '
+            ;;
+    esac
+
+    a+=$l2
+    b+=$l2
+    c+=$l2
+    d+=$l2
+    e+=$l2
+    f+=$l2
+    g+=$l2
+    h+=$l2
+    i+=$l2
+    j+=$l2
+
+    case "${3:1:2}" in
+        "XX")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X "|" X"|"  "|"X")
+            a+=' '
+            b+=' '
+            c+='|'
+            d+='|'
+            e+='|'
+            f+='|'
+            g+='|'
+            h+='|'
+            i+=' '
+            j+=' '
+            ;;
+
+        " ")
+            a+=' '
+            b+='_'
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+='_'
+            i+=' '
+            j+=' '
+            ;;
+    esac
+
+    case "${3:1:1}" in
+        " ")
+            a+=' '
+            b+='_'
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+='_'
+            i+=' '
+            j+=' '
+            ;;
+
+        "X")
+            a+=' '
+            b+='/'
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+='\'
+            j+=' '
+            ;;
+    esac
+
+    a+=$l1
+    b+=$l1
+    c+=$l1
+    d+=$l1
+    e+=$l1
+    f+=$l1
+    g+=$l1
+    h+=$l1
+    i+=$l1
+    j+=$l1
+
+    case "${3:0:2}" in
+        "XX")
+            a+=' '
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+=' '
+            j+=' '
+            ;;
+
+        "X "|" X"|"  "|"X")
+            a+=' '
+            b+='|'
+            c+='|'
+            d+='|'
+            e+='|'
+            f+='|'
+            g+='|'
+            h+='|'
+            i+='|'
+            j+=' '
+            ;;
+
+        " ")
+            a+='_'
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+='_'
+            j+=' '
+            ;;
+    esac
+
+    case "${3:0:1}" in
+        " ")
+            a+='_'
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+='_'
+            j+=' '
+            ;;
+
+        "X")
+            a+='/'
+            b+=' '
+            c+=' '
+            d+=' '
+            e+=' '
+            f+=' '
+            g+=' '
+            h+=' '
+            i+=' '
+            j+='\'
+            ;;
+    esac
+
+    a+=$reset
+    b+=$reset
+    c+=$reset
+    d+=$reset
+    e+=$reset
+    f+=$reset
+    g+=$reset
+    h+=$reset
+    i+=$reset
+    j+=$reset
+
+    local "$1" && assign::array "$1" "$a" "$b" "$c" "$d" "$e" "$f" "$g" "$h" "$i" "$j"
+}
+
+
+maze() {
+    local board exitCoords help map moves position seed
+
+    # In case the user is very fast or the shell is slow,
+    # disable echoing input to the terminal.
+    # shellcheck disable=SC2064
+    trap "stty '$(stty -g)'" EXIT
+    stty -echo
+    arg::getOption width --width "$@"
+    arg::getOption height --height "$@"
+    arg::getOption seed --seed "$@"
+    arg::getOption help --help "$@"
+
+    : "${width:=20}"
+    : "${height:=10}"
+
+    if [[ -n "$seed" ]]; then
+        RANDOM=$seed
+    fi
+
+    if [[ -n "$help" ]]; then
+        grep '^#/' "$0" | cut -b 4-
+
+        return
+    fi
+
+    maze::makeMaze board "$width" "$height"
+    map=${board[2]}
+    map=${map//?/ }
+    maze::setInitialPosition position "${board[@]}"
+
+    maze::showCorridor map "$map" "${position[@]}" "${board[@]}"
+    exitCoords="${board[5]},${board[6]}"
+    moves=0
+
+    while maze::readKey key; do
+        case "$key" in
+            FORWARD)
+                maze::move position 1 "${position[@]}" "${board[@]}" && moves=$((moves + 1))
+                maze::checkForExit "$exitCoords" "$moves" "${position[@]}" && return
+                ansi::up 10
+                ;;
+
+            LEFT)
+                ansi::up 10
+                maze::turn position -1 "${position[@]}"
+                ;;
+
+            RIGHT)
+                ansi::up 10
+                maze::turn position 1 "${position[@]}"
+                ;;
+
+            BACK)
+                maze::move position -1 "${position[@]}" "${board[@]}" && moves=$((moves + 1))
+                maze::checkForExit "$exitCoords" "$moves" "${position[@]}" && return
+                ansi::up 10
+                ;;
+
+            MAP)
+                echo ""
+                maze::showBoardData "${position[@]}" "${board[0]}" "$map"
+                echo ""
+                ;;
+
+            HELP)
+                ansi::up 10
+                ansi::eraseDisplay 0
+                echo ""
+                echo "Navigate through the maze. Try to find the exit."
+                echo ""
+                echo "Up, W, K, 8 = Move forward."
+                echo "Down, S, J, 5, 2 = Move backward."
+                echo "Left, A, H, 4 = Turn left."
+                echo "Right, D, L, 6 = Turn right."
+                echo "Escape, Q, X = Leave game."
+                echo "M = Show the map."
+                echo ""
+                ;;
+
+            EXIT)
+                echo ""
+                echo "Thanks for playing!"
+
+                return
+                ;;
+
+            UNKNOWN)
+                ansi::up 10
+                ansi::eraseDisplay 0
+                echo ""
+                echo "Sorry, I do not understand that command. Press ? for help."
+                echo ""
+                ;;
+        esac
+
+        maze::showCorridor map "$map" "${position[@]}" "${board[@]}"
+    done
+}
+
+# --- bpm bundle: end of bundled libraries ---
+
 threeByThree="+-+-+-+| | | |+-+-+-+| | | |+-+-+-+| | | |+-+-+-+"
 tenByTen="+-+-+-+-+-+-+-+-+-+-+| | | | | | | | | | |+-+-+-+-+-+-+-+-+-+-+| | | | | | | | | | |"
 tenByTen+="+-+-+-+-+-+-+-+-+-+-+| | | | | | | | | | |+-+-+-+-+-+-+-+-+-+-+| | | | | | | | | | |"

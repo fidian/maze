@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+#/ Maze Game (in Bash)
+#/
+#/ You wake up in a corridor. There are no lights, but you are able to see
+#/ because of a flashlight on the floor. You look around and find a marker, a
+#/ small notebook, but that's it. Everything you normally take with is gone.
+#/ Your memories are all jumbled and you don't recall how you got here.
+#/ When opening the notebook, you find this written on the first page.
+#/
+#/    Find your way out.
+#/    Good luck.
+#/
+#/ You look around. It's a very scary, dark, silent maze. You start to draw
+#/ a map of the explored area.
+#/
+#/
+#/ Use arrow keys, wasd, or hjkl to move. Press Q or escape to exit. M will
+#/ bring up a map of where you have been.
+#/
+#/ Options:
+#/     --width=X    Set the maze width to X, default 20.
+#/     --height=Y   Set the maze height to Y, default 10.
+#/     --seed=S     Set the random seed to this number.
+#/     --help       Show this amazing help!
+#/
+#/ Don't set too large of an X and Y. This is written entirely in Bash, which
+#/ is not known for blazing speed.
+
+# The functions are in libmaze. "bpm run build" builds them and the
+# libraries into the maze file in the project's root folder.
+
+# shellcheck disable=SC1091
+. bpm
+bpm::include sourced
+bpm::include maze
+
+if ! sourced::isSourced; then
+    # Disabling locale settings makes this marginally faster
+    LC_ALL=C LANG=C maze "$@"
+fi

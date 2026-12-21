@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Checks that the built maze and speed-test files run on their own. Run it
+# where bpm is not installed. Needs "script" from util-linux, which gives the
+# game a terminal. Pass --quick to skip speed-test, which takes about a minute.
+
+set -eu
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+if command -v bpm > /dev/null; then
+    fail "bpm is installed; this test must run without it"
+fi
+
+echo "maze --help"
+out=$(./maze --help < /dev/null 2> /dev/null) || fail "maze --help exited with $?"
+[[ "$out" == "Maze Game (in Bash)"* ]] || fail "maze --help: unexpected output: $out"
+
+# Walk around, show the help and the map, then quit. The game reads keys from
+# the terminal that "script" makes. Keep stdin open until the game is done,
+# or script ends the session early.
+echo "maze (scripted game)"
+out=$(
+    {
+        sleep 2
+        printf 'wdwam?zm'
+        sleep 1
+        printf q
+        sleep 3
+    } | TERM=xterm timeout 60 script -qefc './maze --seed=1 --width=8 --height=5' /dev/null 2>&1
+) || fail "maze exited with $?: $out"
+[[ "$out" == *"Thanks for playing!"* ]] || fail "maze: no goodbye message: $out"
+[[ "$out" == *"Up, W, K, 8 = Move forward."* ]] || fail "maze: no in-game help: $out"
+
+if [[ "${1-}" != "--quick" ]]; then
+    echo "speed-test"
+    out=$(timeout 600 ./speed-test < /dev/null) || fail "speed-test exited with $?: $out"
+    lines=$(grep -c '^bench::test::.* op/sec$' <<< "$out") || true
+    [[ "$lines" == 5 ]] || fail "speed-test: expected 5 results: $out"
+fi
+
+echo "OK"

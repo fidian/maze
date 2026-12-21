@@ -1,0 +1,54 @@
+name: Test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install bpm
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/bpm" https://raw.githubusercontent.com/bpm-rocks/bpm/2.1.0/bpm
+          chmod 755 "$RUNNER_TEMP/bin/bpm"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: |
+          bpm version
+          bpm install
+
+      # maze and speed-test are built from src/ with `bpm run build`. They
+      # must match the committed files.
+      - name: Check the bundled files
+        run: |
+          bpm bundle --check -o maze src/maze
+          bpm bundle --check -o speed-test src/speed-test
+
+      - name: ShellCheck
+        run: |
+          shellcheck --version
+          shellcheck src/maze src/libmaze src/speed-test test/smoke-test
+
+      # The built files must run without bpm, so it is left out of PATH.
+      - name: Smoke test
+        run: env PATH=/usr/bin:/bin test/smoke-test
+
+      - name: Smoke test on Bash 3.2
+        run: |
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" bash:3.2 \
+            bash -c 'apk add -q util-linux-misc && test/smoke-test --quick'
+
+      - name: Smoke test on Bash 5.3
+        run: |
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" bash:5.3 \
+            bash -c 'apk add -q util-linux-misc && test/smoke-test --quick'

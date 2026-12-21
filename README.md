@@ -11,7 +11,11 @@ The game works in Bash 3.2 and newer versions.
 Installation
 ------------
 
-You should download this project and install [`bpm`], then run `bpm install` to get the dependencies.
+The `maze` file is the whole game, with its libraries built in. Download it, make it executable and run it; nothing else is needed.
+
+    curl -fsSLO https://raw.githubusercontent.com/fidian/maze/master/maze
+    chmod 755 maze
+    ./maze
 
 
 In-Game Controls
@@ -52,6 +56,18 @@ Multiply the width times the height to get the number of cells in the board. The
 |  6,000 |      44 |
 |  8,000 |      82 |
 | 10,000 |     120 |
+
+
+Building
+--------
+
+The source is in `src/`: `src/libmaze` has the game's functions, and `src/maze` and `src/speed-test` are the programs. The `maze` and `speed-test` files in the root folder are built from them with [`bpm`] 2.1.0 or newer, which builds in the libraries listed in `bpm.ini`. Edit the files in `src/`, then build and commit both the sources and the built files.
+
+    bpm install
+    bpm run build
+    ./maze
+
+`speed-test` benchmarks the maze functions. CI checks that the built files are up to date (`bpm run check`), runs ShellCheck and starts the built files without bpm (`test/smoke-test`).
 
 
 License
