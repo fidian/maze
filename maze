@@ -36,7 +36,7 @@
 #     source: https://github.com/bpm-rocks/readkey/archive/refs/tags/2.1.0.tar.gz
 #     sha256: 73f8ff09554525a73243c9b6094627127d5bfb47eb8b6b2f1f7e5f2d7c99493c
 #
-#   maze 1.0.0
+#   maze 1.0.1
 #     source: this project
 
 #/ Maze Game (in Bash)
@@ -3120,7 +3120,7 @@ readkey::code() {
     printf -v "$1" %s "$__readkey__code__result"
 }
 
-# --- bpm bundle: maze 1.0.0, src/libmaze ---
+# --- bpm bundle: maze 1.0.1, src/libmaze ---
 # shellcheck shell=bash
 # Maze game functions. The maze command (src/maze) and the benchmarks
 # (src/speed-test) load this file with "bpm::include maze".
