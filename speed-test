@@ -4,9 +4,9 @@
 #
 # Bundled packages, in load order:
 #
-#   is 2.0.0
-#     source: https://github.com/bpm-rocks/is/archive/refs/tags/2.0.0.tar.gz
-#     sha256: f4928e0694ca5f8943cbcb8068943d778d61e6673e561a136f34b01c6f43dd6e
+#   is 2.0.1
+#     source: https://github.com/bpm-rocks/is/archive/refs/tags/2.0.1.tar.gz
+#     sha256: 71ea9d3fe034b8fe5089ab0dae6d13aa0376c10bcb1fb7e2d59f55749a67cd45
 #
 #   assign 2.0.0
 #     source: https://github.com/bpm-rocks/assign/archive/refs/tags/2.0.0.tar.gz
@@ -45,7 +45,7 @@
 
 # shellcheck disable=SC1091
 
-# --- bpm bundle: is 2.0.0, libis ---
+# --- bpm bundle: is 2.0.1, libis ---
 #!/usr/bin/env bash
 
 # Internal. Determine if the argument is a plain variable name: a letter or
@@ -60,6 +60,27 @@
 # Returns true (0) for a plain variable name, false (1) otherwise.
 is::_isName() {
     [[ -n "${1-}" && "$1" != [0123456789]* && "$1" != *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]* ]]
+}
+
+
+# Internal. Write the `declare -p` output for a variable, so the caller can
+# see if it is an array. Run this only in a command substitution: it may
+# assign to the variable. It never fails, so an inherited ERR trap does not
+# run.
+#
+# Bash 4.3's `declare -p` fails for an array that is declared but has no
+# value (`local -a list`). Assigning an empty string makes it an array with
+# one element, so its attributes show. A variable that does not exist
+# becomes a plain variable, which is not an array. The assignment only
+# happens in the command substitution's subshell.
+#
+# $1 - The name to check. It must be a plain variable name.
+#
+# Returns 0.
+is::_declareArrayCheck() {
+    declare -p -- "$1" 2> /dev/null || {
+        printf -v "$1" "%s" "" 2> /dev/null && declare -p -- "$1" 2> /dev/null
+    } || :
 }
 
 
@@ -97,7 +118,12 @@ is::_isName() {
 # Returns false (1) otherwise.
 is::array() {
     is::_isName "${1-}" || return 1
-    [[ "$(declare -p -- "${1-}" 2> /dev/null)" == "declare -"[aA]* ]]
+
+    # The command substitution must not fail: Bash 3.2 and 4.0 run an
+    # inherited ERR trap (`set -E`, as strict mode uses) inside it, which
+    # prints a stack trace with the callers' arguments. See
+    # is::_declareArrayCheck.
+    [[ "$(is::_declareArrayCheck "$1")" == "declare -"[aA]* ]]
 }
 
 
@@ -126,7 +152,9 @@ is::array() {
 # array. Returns false (1) otherwise.
 is::associativeArray() {
     is::_isName "${1-}" || return 1
-    [[ "$(declare -p -- "${1-}" 2> /dev/null)" == "declare -A"* ]]
+
+    # See is::array.
+    [[ "$(is::_declareArrayCheck "$1")" == "declare -A"* ]]
 }
 
 
